@@ -531,7 +531,7 @@ static void send_email(const EmailConfig &cfg, const char *subject, const char *
 	smtp_status_code rc;
 	rc = smtp_open(cfg.host, port_str.c_str(), security_flag, SMTP_NO_CERT_VERIFY, NULL, &smtp);
 	rc = smtp_auth(smtp, auth_flag, cfg.user, cfg.pass);
-	rc = smtp_address_add(smtp, SMTP_ADDRESS_FROM, cfg.user, "OpenSprinkler");
+	rc = smtp_address_add(smtp, SMTP_ADDRESS_FROM, cfg.user, "RainDrop");
 	rc = smtp_address_add(smtp, SMTP_ADDRESS_TO,   cfg.recipient, "User");
 	rc = smtp_header_add(smtp, "Subject", subject);
 	rc = smtp_mail(smtp, body);

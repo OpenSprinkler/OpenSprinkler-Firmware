@@ -198,7 +198,7 @@ void OSMqtt::begin(void) {
 
 	if(_pub_topic[0] == 0) { // publish topic is empty
 		DEBUG_LOGF("No pub_topic found\r\n");
-		strcpy_P(_pub_topic, PSTR("opensprinkler"));
+		strcpy_P(_pub_topic, PSTR("raindrop"));
 	}
 
 	if(_sub_topic[0] == 0) { // subscribe topic is empty

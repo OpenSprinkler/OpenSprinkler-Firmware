@@ -135,11 +135,11 @@ test-hostname:
 		for chip in ESP8266 ESP32; do \
 			$(CXX) -std=gnu++14 -DARDUINO -D$$chip -Itests/hostname_stubs -I. \
 				tests/hostname_boot_test.cpp platform/hostname.cpp -o "$$output"; \
-			"$$output" '' os-01a2ff; \
+			"$$output" '' raindrop-01a2ff; \
 			"$$output" OS-TEST os-test; \
-			"$$output" invalid_name os-01a2ff; \
+			"$$output" invalid_name raindrop-01a2ff; \
 			"$$output" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; \
-			"$$output" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa os-01a2ff; \
+			"$$output" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa raindrop-01a2ff; \
 		done
 
 test-storage-files:

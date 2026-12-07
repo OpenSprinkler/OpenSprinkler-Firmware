@@ -26,5 +26,5 @@ int main() {
 	assert(!hostname_normalize(name));
 	const uint8_t mac[] = {0xc4, 0x5b, 0xbe, 0x01, 0xa2, 0xff};
 	hostname_default(name, mac);
-	assert(!strcmp(name, "os-01a2ff"));
+	assert(!strcmp(name, "raindrop-01a2ff"));
 }

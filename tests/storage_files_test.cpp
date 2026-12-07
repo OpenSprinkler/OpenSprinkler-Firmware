@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
 	hostname_default(slot, mac);
 	assert(file_write_block("sopts-test.dat", slot, hostname_offset, strlen(slot) + 1));
 	file_read_string("sopts-test.dat", slot, hostname_offset, MAX_SOPTS_SIZE);
-	assert(!strcmp(slot, "os-01a2ff"));
+	assert(!strcmp(slot, "raindrop-01a2ff"));
 	assert(file_cmp_block("sopts-test.dat", slot, hostname_offset) == 0);
 	file_read_string("sopts-test.dat", slot, email_offset, MAX_SOPTS_SIZE);
 	assert(!strcmp(slot, email));
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
 	hostname_default(slot, mac);
 	assert(file_write_block("sopts-test.dat", slot, hostname_offset, strlen(slot) + 1));
 	file_read_string("sopts-test.dat", slot, hostname_offset, MAX_SOPTS_SIZE);
-	assert(!strcmp(slot, "os-01a2ff"));
+	assert(!strcmp(slot, "raindrop-01a2ff"));
 	memset(slot, 'x', MAX_SOPTS_SIZE);
 	assert(file_write_block("sopts-test.dat", slot, hostname_offset, MAX_SOPTS_SIZE));
 	file_read_string("sopts-test.dat", slot, hostname_offset, MAX_SOPTS_SIZE);

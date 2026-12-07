@@ -221,7 +221,7 @@ enum {
 #define DEFAULT_OTC_PORT_APP       443
 #define FIRMWARE_UPDATE_PORT       8080
 #define DEFAULT_OTC_TOKEN_LENGTH   32
-#define DEFAULT_DEVICE_NAME       "My OpenSprinkler"
+#define DEFAULT_DEVICE_NAME       "My RainDrop"
 #define DEFAULT_HOSTNAME          ""
 #define DEFAULT_EMPTY_STRING      ""
 #define DEFAULT_UNDERCURRENT_THRESHOLD 100 // in mA

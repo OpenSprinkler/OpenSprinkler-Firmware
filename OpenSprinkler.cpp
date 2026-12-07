@@ -3358,8 +3358,8 @@ void OpenSprinkler::flash_screen() {
 	// previous progress framebuffer or partially drawn splash content.
 	lcd.setAutoDisplay(false);
 	lcd.clear();
-	lcd.drawXbm(0, 0, OpenSprinkler_Logo_width, OpenSprinkler_Logo_height,
-		(const unsigned char*)OpenSprinkler_Logo_image);
+	lcd.drawXbm(0, 0, RainDrop_Logo_width, RainDrop_Logo_height,
+		(const unsigned char*)RainDrop_Logo_image);
 
 	#if defined(ESP32)
 	lcd.drawXbm(78, 24, OS4_ESP32_Tag_width, OS4_ESP32_Tag_height,

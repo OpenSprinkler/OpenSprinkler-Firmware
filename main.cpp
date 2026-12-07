@@ -91,7 +91,7 @@ static inline void loop_otf(bool network_available = true) {
 #define STRINGIFY(x) #x
 #define TOSTRING(x) STRINGIFY(x)
 
-const char *user_agent_string = "OpenSprinkler/" TOSTRING(OS_FW_VERSION) "#" TOSTRING(OS_FW_MINOR);
+const char *user_agent_string = "RainDrop/" TOSTRING(OS_FW_VERSION) "#" TOSTRING(OS_FW_MINOR);
 
 // Small variations have been added to the timing values below
 // to minimize conflicting events
@@ -1336,7 +1336,7 @@ static void perform_ntp_sync() {
 int main(int argc, char *argv[]) {
 	// Disable buffering to work with systemctl journal
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	printf("Starting OpenSprinkler\n");
+	printf("Starting RainDrop\n");
 
 	int opt;
 	while(-1 != (opt = getopt(argc, argv, "d:"))) {
