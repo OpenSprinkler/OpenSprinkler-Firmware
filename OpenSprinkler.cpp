@@ -836,14 +836,18 @@ void OpenSprinkler::begin() {
 
 #elif defined(ESP32)
 	osboard::select(osboard::PROFILE_OS_40);
-	// Keep the shared SPI bus idle until external flash support is initialized.
-	pinMode(PIN_FLASH_CS, OUTPUT);
-	digitalWrite(PIN_FLASH_CS, HIGH);
 	Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 	const osboard::HardwareDetection hardware =
 		osboard::detect_os4_hardware(probe_i2c_address);
 	hw_type = hardware.power_type;
 	osboard::select(hardware.profile);
+	const bool is_viridrop = hardware.profile == osboard::PROFILE_VIRIDROP_V22;
+	if (!is_viridrop) {
+		// OS4: keep the shared SPI bus idle until external flash support is initialized.
+		// (ViriDrop has no external flash; GPIO8 is left alone.)
+		pinMode(PIN_FLASH_CS, OUTPUT);
+		digitalWrite(PIN_FLASH_CS, HIGH);
+	}
 
 	analogReadResolution(12);
 	(void)analogRead(PIN_CURR_SENSE);
@@ -857,8 +861,12 @@ void OpenSprinkler::begin() {
 	}
 	gpio_set_main_expander(drio);
 	if(drio->type == IOEXP_TYPE_9555) {
-		drio->i2c_write(NXP_CONFIG_REG, osboard::OS40_IO_CONFIG);
-		drio->i2c_write(NXP_OUTPUT_REG, osboard::OS40_IO_OUTPUT);
+		drio->i2c_write(NXP_CONFIG_REG, is_viridrop ? osboard::VIRIDROP_IO_CONFIG : osboard::OS40_IO_CONFIG);
+		drio->i2c_write(NXP_OUTPUT_REG, is_viridrop ? osboard::VIRIDROP_IO_OUTPUT : osboard::OS40_IO_OUTPUT);
+	}
+	if (is_viridrop) {
+		pinMode(osboard::VIRIDROP_STATUS_LED_PIN, OUTPUT);
+		digitalWrite(osboard::VIRIDROP_STATUS_LED_PIN, LOW);
 	}
 	if (hardware.initialize_usb_pd) usbpd.begin();
 	if (hw_type == HW_TYPE_DC) {
@@ -1441,6 +1449,25 @@ void OpenSprinkler::sensor_resetall() {
 	}
 }
 
+#if defined(ESP32)
+/** ViriDrop LED2: solid when the network is connected, slow blink in Wi-Fi setup
+ * (AP) mode, a short flash every 2 s while searching. No-op on other boards. */
+void OpenSprinkler::update_status_led() {
+	const uint8_t pin = osboard::active().pins.status_led;
+	if (pin == osboard::UNUSED_PIN) return;
+	const uint32_t ms = millis();
+	bool on;
+	if (get_wifi_mode() == OS_WIFI_MODE_AP) on = (ms / 500) & 1;
+	else if (network_connected()) on = true;
+	else on = (ms % 2000) < 100;
+	static int8_t last = -1;
+	if (last != (int8_t)on) {
+		digitalWrite(pin, on ? HIGH : LOW);
+		last = on;
+	}
+}
+#endif
+
 /** Read current in milliamps using the platform-specific ADC calibration. */
 #if defined(ARDUINO)
 uint16_t OpenSprinkler::read_current(bool use_ema) {
@@ -1465,7 +1492,8 @@ uint16_t OpenSprinkler::read_current(bool use_ema) {
 		raw_sum += analogRead(PIN_CURR_SENSE);
 	}
 	float raw_average = (float)raw_sum / sample_count;
-	if(hw_type == HW_TYPE_AC) curr = (uint16_t)(raw_average * 0.949f);
+	if(osboard::active_id() == osboard::PROFILE_VIRIDROP_V22) curr = (uint16_t)(raw_average * osboard::VIRIDROP_CURRENT_MA_PER_COUNT);
+	else if(hw_type == HW_TYPE_AC) curr = (uint16_t)(raw_average * 0.949f);
 	else if(hw_type == HW_TYPE_DC) curr = (uint16_t)(raw_average * 1.343f);
 	else curr = 0;
 #endif
@@ -2195,6 +2223,11 @@ void OpenSprinkler::factory_reset() {
 
 	// 1. populate iopts[] with factory defaults from iopt_defs[], then persist
 	load_iopt_defaults();
+	const bool is_viridrop = osboard::active_id() == osboard::PROFILE_VIRIDROP_V22;
+	if (is_viridrop) {
+		// ViriDrop v2.2: U9 provides stations 9-24, of which 9-17 drive valves.
+		iopts[IOPT_EXT_BOARDS] = osboard::VIRIDROP_EXPANSION_BOARDS;
+	}
 	iopts_save();
 	// reset string options by first wiping the file clean then write default values
 	memset(tmp_buffer, 0, MAX_SOPTS_SIZE);
@@ -2219,6 +2252,8 @@ void OpenSprinkler::factory_reset() {
 	pdata->sped[1]=0;
 	for(int i=0; i<MAX_NUM_STATIONS; i++) {
 		int sid=i+1;
+		memset(pdata->name, 0, STATION_NAME_SIZE);
+		pdata->name[0]='S';
 		if(i<99) {
 			pdata->name[1]='0'+(sid/10); // default station name
 			pdata->name[2]='0'+(sid%10);
@@ -2227,6 +2262,14 @@ void OpenSprinkler::factory_reset() {
 			pdata->name[2]='0'+((sid%100)/10);
 			pdata->name[3]='0'+(sid%10);
 		}
+		at.dis = 0;
+		if (is_viridrop && sid > osboard::VIRIDROP_DRIVEN_STATIONS && sid <= 24) {
+			// Stations 18-24 are the J6 logic outputs X18-X24 (no valve driver):
+			// keep them, but disabled and labelled, so owners see 17 zones.
+			snprintf(pdata->name, STATION_NAME_SIZE, "J6 X%d", sid);
+			at.dis = 1;
+		}
+		pdata->attrib = at;
 		file_write_block(STATIONS_FILENAME, pdata, sizeof(StationData)*i, sizeof(StationData));
 	}
 
@@ -3358,8 +3401,8 @@ void OpenSprinkler::flash_screen() {
 	// previous progress framebuffer or partially drawn splash content.
 	lcd.setAutoDisplay(false);
 	lcd.clear();
-	lcd.drawXbm(0, 0, RainDrop_Logo_width, RainDrop_Logo_height,
-		(const unsigned char*)RainDrop_Logo_image);
+	lcd.drawXbm(0, 0, ViriDrop_Logo_width, ViriDrop_Logo_height,
+		(const unsigned char*)ViriDrop_Logo_image);
 
 	#if defined(ESP32)
 	lcd.drawXbm(78, 24, OS4_ESP32_Tag_width, OS4_ESP32_Tag_height,

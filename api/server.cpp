@@ -119,7 +119,7 @@ String get_ap_ssid() {
 	if(!ap_ssid.length()) {
 		unsigned char mac[6];
 		WiFi.macAddress(mac);
-		ap_ssid = "RainDrop_";
+		ap_ssid = "ViriDrop_";
 		for(unsigned char i=3;i<6;i++) {
 			ap_ssid += dec2hexchar((mac[i]>>4)&0x0F);
 			ap_ssid += dec2hexchar(mac[i]&0x0F);

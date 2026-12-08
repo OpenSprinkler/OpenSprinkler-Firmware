@@ -36,7 +36,7 @@ function chunkBytes(arr, per = 16) {
 
 async function main() {
   console.log("--------------------------------------------------");
-  console.log("RainDrop HTML Compressor");
+  console.log("ViriDrop HTML Compressor");
   console.log("--------------------------------------------------");
 
   const files = (await fs.readdir(WEB_DIR))

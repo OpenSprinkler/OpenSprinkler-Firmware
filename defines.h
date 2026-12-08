@@ -213,7 +213,7 @@ enum {
 #define DEFAULT_PASSWORD          "a6d82bced638de3def1e9bbb4983225c"  // md5 of 'opendoor'
 #define DEFAULT_LOCATION          "42.36,-71.06"  // Boston,MA
 #define DEFAULT_JAVASCRIPT_URL    "https://ui.opensprinkler.com/js"
-#define DEFAULT_WEATHER_URL       "weather.visual-av.com"  // RainDrop weather server (Xweather)
+#define DEFAULT_WEATHER_URL       "weather.viridrop.com"  // ViriDrop weather server (Xweather)
 #define DEFAULT_IFTTT_URL         "maker.ifttt.com"
 #define DEFAULT_OTC_SERVER_DEV     "ws.cloud.openthings.io"
 #define DEFAULT_OTC_PORT_DEV       80
@@ -221,7 +221,7 @@ enum {
 #define DEFAULT_OTC_PORT_APP       443
 #define FIRMWARE_UPDATE_PORT       8080
 #define DEFAULT_OTC_TOKEN_LENGTH   32
-#define DEFAULT_DEVICE_NAME       "My RainDrop"
+#define DEFAULT_DEVICE_NAME       "My ViriDrop"
 #define DEFAULT_HOSTNAME          ""
 #define DEFAULT_EMPTY_STRING      ""
 #define DEFAULT_UNDERCURRENT_THRESHOLD 100 // in mA

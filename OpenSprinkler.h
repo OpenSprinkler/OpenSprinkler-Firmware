@@ -407,6 +407,9 @@ public:
 	static unsigned char detect_programswitch_status(time_os_t curr_time); // get program switch status
 	static void sensor_resetall();
 
+	#if defined(ESP32)
+	static void update_status_led(); // ViriDrop LED2 (no-op on boards without a status LED)
+	#endif
 	static uint16_t read_current(bool use_ema=false); // read current sensing value. use_ema uses exponential moving average for filtering
 	static uint16_t baseline_current; // resting state current
 

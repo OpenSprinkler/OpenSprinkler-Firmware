@@ -65,6 +65,19 @@ HardwareDetection detect_os4_hardware(I2cProbe probe_i2c) {
 	const bool has_ch224_primary = probe_i2c(CH224_ADDRESS);
 	const bool has_ch224_secondary = probe_i2c(CH224_ADDRESS + 1);
 	const bool is_dc = has_ch224_primary && has_ch224_secondary;
+	// ViriDrop v2.2 + C6 adapter: no PCA9555 at OS4's 0x20, main zone driver at 0x21.
+	if (!is_dc && !probe_i2c(MAIN_IO_EXPANDER_ADDRESS) &&
+		probe_i2c(VIRIDROP_MAIN_IO_EXPANDER_ADDRESS)) {
+		return {
+			0,
+			POWER_AC,
+			PROFILE_VIRIDROP_V22,
+			DRIVER_PCA9555,
+			VIRIDROP_MAIN_IO_EXPANDER_ADDRESS,
+			false,
+			false,
+		};
+	}
 	return {
 		0,
 		is_dc ? POWER_DC : POWER_AC,

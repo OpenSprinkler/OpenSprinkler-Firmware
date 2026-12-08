@@ -18,7 +18,7 @@ bool hostname_normalize(char* name) {
 }
 
 void hostname_default(char* destination, const uint8_t mac[6]) {
-	snprintf(destination, HOSTNAME_MAX_LENGTH + 1, "raindrop-%02x%02x%02x", mac[3], mac[4], mac[5]);
+	snprintf(destination, HOSTNAME_MAX_LENGTH + 1, "viridrop-%02x%02x%02x", mac[3], mac[4], mac[5]);
 }
 
 #if defined(ARDUINO)

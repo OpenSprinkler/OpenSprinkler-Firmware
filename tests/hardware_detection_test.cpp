@@ -113,7 +113,27 @@ int main() {
 		MAIN_IO_EXPANDER_ADDRESS);
 	assert(!result.separate_main_io);
 	assert(!result.initialize_usb_pd);
-	assert(probe_count == 2);
+	assert(probe_count == 4); // CH224 x2, then OS4 main (0x20) and ViriDrop main (0x21)
+
+	// OS4 AC board: main driver at 0x20 wins even if 0x21 also answers
+	reset_probes();
+	present[MAIN_IO_EXPANDER_ADDRESS] = true;
+	present[VIRIDROP_MAIN_IO_EXPANDER_ADDRESS] = true;
+	result = detect_os4_hardware(probe_i2c);
+	check_driver(result, 0, POWER_AC, PROFILE_OS_40, DRIVER_PCA9555,
+		MAIN_IO_EXPANDER_ADDRESS);
+	assert(probe_count == 3);
+
+	// ViriDrop v2.2 + C6 adapter: U5 at 0x21, U9 at 0x24, no CH224
+	reset_probes();
+	present[VIRIDROP_MAIN_IO_EXPANDER_ADDRESS] = true;
+	present[EXPANDER_ADDRESS_BASE] = true;
+	result = detect_os4_hardware(probe_i2c);
+	check_driver(result, 0, POWER_AC, PROFILE_VIRIDROP_V22, DRIVER_PCA9555,
+		VIRIDROP_MAIN_IO_EXPANDER_ADDRESS);
+	assert(!result.separate_main_io);
+	assert(!result.initialize_usb_pd);
+	assert(probe_count == 4);
 
 	reset_probes();
 	present[CH224_ADDRESS] = true;

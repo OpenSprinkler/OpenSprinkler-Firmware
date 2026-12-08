@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
 	// name before reboot (even if the active name is custom).
 	char saved_default[HOSTNAME_MAX_LENGTH + 1];
 	hostname_default(saved_default, mac);
-	assert(!strcmp(saved_default, "raindrop-01a2ff"));
+	assert(!strcmp(saved_default, "viridrop-01a2ff"));
 	hostname_init(saved_default, mac);
 	assert(!strcmp(hostname_effective(), argv[2]));
 	// Reconfiguration/reconnect must not pick up a saved-but-unrebooted change.

@@ -1,5 +1,5 @@
 {
-  "name": "raindrop-firmware",
+  "name": "viridrop-firmware",
   "version": "1.0.0",
   "description": "There are three methods to compile the firmware. You can choose any of them.",
   "main": "index.js",

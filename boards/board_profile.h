@@ -15,6 +15,7 @@ enum ProfileId : uint8_t {
 	PROFILE_OS_40,
 	PROFILE_OSPI_BOARD,
 	PROFILE_DEMO_BOARD,
+	PROFILE_VIRIDROP_V22, // ViriDrop 16 board v2.2 with the ESP32-C6 adapter v1
 };
 
 enum Capability : uint8_t {
@@ -34,6 +35,7 @@ struct BoardPins {
 	uint8_t latch_common_anode;
 	uint8_t latch_common_cathode;
 	uint8_t io_expander_interrupt;
+	uint8_t status_led; // GPIO driving a status LED (active high), or UNUSED_PIN
 };
 
 struct BoardProfile {
@@ -43,10 +45,11 @@ struct BoardProfile {
 	uint8_t analog_sensor_mask;
 };
 
-static_assert(sizeof(BoardPins) == 19, "BoardPins must remain compact");
-static_assert(sizeof(BoardProfile) == 22, "BoardProfile must remain compact");
+static_assert(sizeof(BoardPins) == 20, "BoardPins must remain compact");
+static_assert(sizeof(BoardProfile) == 23, "BoardProfile must remain compact");
 
 const BoardProfile& active();
+ProfileId active_id();
 void select(ProfileId id);
 bool has(Capability capability);
 
@@ -95,6 +98,23 @@ constexpr uint8_t OS40_SPI_MISO_PIN = 20;
 constexpr uint8_t OS40_SPI_CLOCK_PIN = 21;
 constexpr uint8_t OS40_I2C_CLOCK_PIN = 22;
 constexpr uint8_t OS40_I2C_DATA_PIN = 23;
+
+// ViriDrop 16 board v2.2 + ESP32-C6 adapter v1 (see the adapter README).
+// Main zone driver U5 (zones 1-8 on port 0, B3 on IO1_4) is at 0x21, not OS4's 0x20.
+// U9 at 0x24 is detected as expansion board 1: zones 9-16 on port 0, the master
+// valve output (station 17) on IO1_0, and the J6 logic outputs X18-X24 on IO1_1-7.
+constexpr uint8_t VIRIDROP_MAIN_IO_EXPANDER_ADDRESS = 0x21;
+constexpr uint16_t VIRIDROP_IO_CONFIG = 0xFF00; // port 0 outputs, port 1 inputs
+constexpr uint16_t VIRIDROP_IO_OUTPUT = 0x0000;
+constexpr uint8_t VIRIDROP_STATUS_LED_PIN = 18;  // LED2 (old NodeMCU D8)
+constexpr uint8_t VIRIDROP_SPARE_GPIO[4] = {6, 21, 20, 19}; // J6: D0, D5, D6, D7
+constexpr uint8_t VIRIDROP_EXPANSION_BOARDS = 2; // U9 counts as two 8-station boards
+constexpr uint8_t VIRIDROP_DRIVEN_STATIONS = 17; // 16 zones + master valve output
+// Current sense: NodeMCU A0 node -> 33k/10k divider -> GPIO0, read raw at ADC 0 dB.
+// 3.45 mA/count on the NodeMCU (3.2 V full scale = 1023) is 1103 mA per volt at A0,
+// i.e. 4742 mA per volt at GPIO0. Assuming ~0.75 V full scale at 0 dB (4095 counts)
+// that is ~0.87 mA/count. Provisional: calibrate against a meter on real hardware.
+constexpr float VIRIDROP_CURRENT_MA_PER_COUNT = 0.87f;
 
 constexpr uint8_t OSPI_SHIFT_LATCH_PIN = 22;
 constexpr uint8_t OSPI_SHIFT_DATA_PIN = 27;

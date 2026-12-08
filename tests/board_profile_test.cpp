@@ -77,6 +77,31 @@ int main() {
 
 	check_sensor_pins(PROFILE_DEMO_BOARD, 2, 0, 0, 0, 0);
 	assert(active().pins.rf_tx == 0);
+	assert(active().pins.status_led == UNUSED_PIN);
+
+	// ViriDrop v2.2 + ESP32-C6 adapter v1
+	check_sensor_pins(PROFILE_VIRIDROP_V22, 2, 1, 2, UNUSED_PIN, UNUSED_PIN);
+	assert(active_id() == PROFILE_VIRIDROP_V22);
+	assert(active().pins.buttons[0] == UNUSED_PIN);
+	assert(active().pins.buttons[1] == 9);
+	assert(active().pins.buttons[2] == IO_EXPANDER_PIN_BASE + 12); // B3 on U5 IO1_4
+	for (uint8_t i = 0; i < 4; i++) assert(active().pins.sensor_pullups[i] == UNUSED_PIN);
+	assert(active().pins.rf_tx == UNUSED_PIN);
+	assert(active().pins.boost == UNUSED_PIN);
+	assert(active().pins.boost_enable == UNUSED_PIN);
+	assert(active().pins.status_led == 18);
+	assert(!has(CAP_ETHERNET));
+	assert(VIRIDROP_MAIN_IO_EXPANDER_ADDRESS == 0x21);
+	assert(VIRIDROP_EXPANSION_BOARDS == 2);
+	assert(VIRIDROP_DRIVEN_STATIONS == 17);
+	assert(VIRIDROP_SPARE_GPIO[0] == 6 && VIRIDROP_SPARE_GPIO[3] == 19);
+
+	// OS4 must not have a status LED, and selecting it updates the active id
+	select(PROFILE_OS_40);
+	assert(active_id() == PROFILE_OS_40);
+	assert(active().pins.status_led == UNUSED_PIN);
+	select(static_cast<ProfileId>(200));
+	assert(active_id() == PROFILE_UNKNOWN);
 
 	return 0;
 }
