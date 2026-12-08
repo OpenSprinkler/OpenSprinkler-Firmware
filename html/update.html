@@ -176,7 +176,7 @@
 		</div>
 		<div class="release-notes plain" id="notes_body" tabindex="0" role="region" aria-label="Release notes content">Loading...</div>
 		<div class="modal-footer">
-			<a class="button-link secondary" id="notes_github" href="https://github.com/bbrademan/RainDrop-Firmware/releases" target="_blank" rel="noopener noreferrer">Open on GitHub</a>
+			<a class="button-link secondary" id="notes_github" href="https://github.com/bbrademan/ViriDrop-Firmware/releases" target="_blank" rel="noopener noreferrer">Open on GitHub</a>
 		</div>
 	</div>
 </div>
@@ -666,7 +666,7 @@
 	async function fetch_release_notes(tag) {
 		if (notes_cache.has(tag)) return notes_cache.get(tag);
 		const response = await fetch_with_timeout(
-			'https://api.github.com/repos/bbrademan/RainDrop-Firmware/releases/tags/' + encodeURIComponent(tag),
+			'https://api.github.com/repos/bbrademan/ViriDrop-Firmware/releases/tags/' + encodeURIComponent(tag),
 			{cache: 'no-store', headers: {'Accept': 'application/vnd.github.full+json'}}, 20000);
 		if (response.status === 404) return null;
 		if (!response.ok) throw new Error('GitHub returned HTTP ' + response.status + '.');
@@ -705,7 +705,7 @@
 		notes.classList.add('plain');
 		notes.textContent = 'Loading...';
 		notes.scrollTop = 0;
-		github.href = 'https://github.com/bbrademan/RainDrop-Firmware/releases';
+		github.href = 'https://github.com/bbrademan/ViriDrop-Firmware/releases';
 		id('btn_notes_close').focus();
 		try {
 			await load_release_descriptor(release);
@@ -721,7 +721,7 @@
 			id('notes_title').textContent = 'Release Notes - ' + (data.name || tag);
 			render_release_notes(notes, data);
 			if (typeof data.html_url === 'string' &&
-				data.html_url.startsWith('https://github.com/bbrademan/RainDrop-Firmware/releases/'))
+				data.html_url.startsWith('https://github.com/bbrademan/ViriDrop-Firmware/releases/'))
 				github.href = data.html_url;
 		} catch (error) {
 			if (request === notes_request) notes.textContent = 'Unable to load release notes: ' + error.message;
