@@ -70,7 +70,7 @@ Do not install a v3 image on v4, or a v4 image on v3.
 
 ## OpenSprinkler v2.3 {: .hltitle}
 
-Requires a USB cable for firmware update. Follow the legacy [v2.3 Firmware Update Instructions](https://openthings.freshdesk.com/support/solutions/articles/5000832311).
+Requires a USB cable for firmware update. Follow the legacy [v2.3 Firmware Update Instructions](https://opensprinkler.com/support-articles/archived-opensprinkler-docs/opensprinkler-2-x-firmware-update-guide/).
 
 <hr class="double">
 

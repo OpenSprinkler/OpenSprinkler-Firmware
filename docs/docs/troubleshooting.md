@@ -286,7 +286,7 @@ Starting with firmware 2.2.0, the old **Sequential** flag is replaced by a more 
 * Each zone can be assigned to **one of four Sequential groups** or to the **Parallel** group.
 * Putting a zone in the **Parallel** group is equivalent to removing the **Sequential** flag in older firmware.
 
-For details, refer to the [Firmware User Manual](manual.md#zones-group-attribute) and the [Video Tutorial](https://openthings.freshdesk.com/support/solutions/articles/5000860920-videos-introduction-to-opensprinkler-v3).
+For details, refer to the [Firmware User Manual](manual.md#zones-group-attribute) and the [Video Tutorial](https://opensprinkler.com/support-articles/videos-introduction-to-opensprinkler-v3/).
 
 ---
 

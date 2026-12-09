@@ -110,7 +110,7 @@ OS v3 and v4 are compatible with 2.4GHz WiFi. They do **NOT** currently support 
 
 * [User Manual](manual.md)
 * [API Reference](api.md)
-* [Video Tutorials](https://openthings.freshdesk.com/support/solutions/articles/5000860920-videos-introduction-to-opensprinkler-v3)
+* [Video Tutorials](https://opensprinkler.com/support-articles/videos-introduction-to-opensprinkler-v3/)
 * [GitHub Repository](https://github.com/opensprinkler)
 
 <hr class="double">

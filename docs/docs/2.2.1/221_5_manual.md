@@ -85,7 +85,7 @@ The diagram below shows how to wire valves on the main controller and expanders.
     If installing outdoors, mount it inside a [**weatherproof enclosure**](https://www.amazon.com/Orbit-57095-Weather-Resistant-Outdoor-Mounted-Controller/dp/B000VYGMF2).
 
 !!! info "Video Guides"
-    **Video Guides and Tutorials** are available in the [OpenSprinkler video collection](https://openthings.freshdesk.com/support/solutions/articles/5000860920-videos-introduction-to-opensprinkler-v3).
+    **Video Guides and Tutorials** are available in the [OpenSprinkler video collection](https://opensprinkler.com/support-articles/videos-introduction-to-opensprinkler-v3/).
 
 ### Step 1: Preparation
 
@@ -260,7 +260,7 @@ All settings will be cleared and returned to factory defaults.
 OpenSprinkler’s web interface works on phones, tablets, and computers, enabling you to view status, adjust settings, check logs, and edit programs from any modern **web browser** or via the free **OpenSprinkler mobile app** (search **OpenSprinkler** in your app store).
 
 !!! info "Video Guides"
-    **Video Guides and Tutorials** are available in the [OpenSprinkler video collection](https://openthings.freshdesk.com/support/solutions/articles/5000860920-videos-introduction-to-opensprinkler-v3).
+    **Video Guides and Tutorials** are available in the [OpenSprinkler video collection](https://opensprinkler.com/support-articles/videos-introduction-to-opensprinkler-v3/).
 
 ---
 
