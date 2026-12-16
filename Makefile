@@ -18,10 +18,19 @@ HEADERS+=external/ch390/include/ch390_health.h
 .PHONY: all
 all: $(BINARY)
 
-%.o: %.cpp %.c $(HEADERS)
-	$(CXX) -c -o "$@" $(CXXFLAGS) "$<"
+%.o: %.cpp $(HEADERS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c -o "$@" "$<"
 
-$(BINARY): $(OBJECTS)
+%.o: %.c $(HEADERS) Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DSMTP_OPENSSL -c -o "$@" "$<"
+
+# Also reject a stale object compiled by an older Makefile without TLS.
+NM ?= nm
+.PHONY: check-smtp-tls
+check-smtp-tls: services/smtp.o
+	@$(NM) -u "$<" | grep -Eq '[[:space:]]SSL_connect$$' || { echo "SMTP TLS missing from $<" >&2; exit 1; }
+
+$(BINARY): $(OBJECTS) | check-smtp-tls
 	$(CXX) -o $(BINARY) $(OBJECTS) $(LDFLAGS)
 
 .PHONY: clean
