@@ -18,12 +18,17 @@ if (process.env.UPDATER_GENERATED === '1') {
     try {
         const page = await browser.newPage();
         const errors = [];
+        const destinations = [];
         page.on('pageerror', e => errors.push(e.message));
         let uploads = 0, reply = {}, online = false, prepareReply = { result: 1, upload_token: 'token' }, checkStatus = 200;
         let releaseUpload;
         page.on('dialog', dialog => dialog.accept());
         await page.route('**/*', async route => {
             const url = new URL(route.request().url());
+            if (route.request().isNavigationRequest())
+                return route.fulfill({ contentType: 'text/html', body: html });
+            if (url.pathname.includes('/update')) destinations.push(url.origin + url.pathname);
+            url.pathname = url.pathname.replace(/^\/garden\//, '/');
             if (url.pathname === '/update.html')
                 return route.fulfill({ contentType: 'text/html', body: html });
             if (url.pathname === '/update/info')
@@ -67,13 +72,23 @@ if (process.env.UPDATER_GENERATED === '1') {
             }
             throw new Error('Unexpected network request: ' + url.origin + url.pathname);
         });
-        const reset = async () => {
-            await page.goto('http://updater.test/update.html');
+        const reset = async (url = 'http://updater.test/update.html') => {
+            await page.goto(url);
             await page.waitForFunction(() => !document.getElementById('btn_submit').disabled);
             await page.locator('#pw').fill('password');
             await page.locator('#file').setInputFiles({ name: 'test.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(2048) });
         };
         const message = async text => page.waitForFunction(text => document.getElementById('msg').textContent.includes(text), text);
+        for (const [path, expected] of [
+            ['http://updater.test/update?base=https://invalid.test', 'http://updater.test:8080/update'],
+            ['https://updater.test:8443/garden/update', 'https://updater.test:8443/garden/update'],
+            ['http://updater.test/update?proxy=1', 'http://updater.test/update']
+        ]) {
+            destinations.length = 0;
+            await reset(path);
+            await page.locator('#btn_submit').click(); await message('Update successful');
+            assert.deepEqual(destinations, [expected + '/info', expected + '/check', expected]);
+        }
         // Bad credentials/busy state are detected before sending an image body.
         for (const [status, text] of [[401, 'Authentication failed'], [409, 'busy']]) {
             await reset(); checkStatus = status; const count = uploads;

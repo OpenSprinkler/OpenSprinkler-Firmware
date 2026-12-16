@@ -134,10 +134,13 @@ void OSMqtt::init(void) {
 	#if defined(ARDUINO)
 	os.load_hardware_mac(mac, useEth);
 	#else
-	os.load_hardware_mac(mac, true);
+	const bool have_mac = os.load_hardware_mac(mac, true);
 	#endif
 	snprintf(_id, MQTT_MAX_ID_LEN, "OS-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 	_id[MQTT_MAX_ID_LEN] = 0;
+	#if !defined(ARDUINO)
+	if (!have_mac) _id[0] = 0;
+	#endif
 
 	_init();
 };
@@ -442,7 +445,8 @@ int OSMqtt::_init(void) {
 
 	if (mqtt_client) { mosquitto_destroy(mqtt_client); mqtt_client = NULL; };
 
-	mqtt_client = mosquitto_new("OS", true, NULL);
+	// A null ID requests a generated ID for this clean session.
+	mqtt_client = mosquitto_new(_id[0] ? _id : nullptr, true, NULL);
 	if (mqtt_client == NULL) {
 		DEBUG_PRINTF("MQTT Init: Failed to initialise client\r\n");
 		return MQTT_ERROR;

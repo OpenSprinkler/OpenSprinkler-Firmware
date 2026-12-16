@@ -294,7 +294,14 @@ bool FirmwareUpdateService::begin_image(const uint8_t header[16], uint32_t size)
 		return false;
 	}
 	if (!Update.begin(size)) {
-		fail("Not enough OTA space for this firmware");
+		const unsigned error = Update.getError();
+		if (error == UPDATE_ERROR_SPACE) {
+			fail("Not enough OTA space for this firmware");
+		} else {
+			char message[64];
+			snprintf(message, sizeof(message), "Unable to start firmware update (error %u)", error);
+			fail(message);
+		}
 		return false;
 	}
 	_update_started = true;

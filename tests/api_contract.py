@@ -296,6 +296,12 @@ def check_combined(data):
 
 def check_request_bodies(server):
     path = f"/jo?pw={PASSWORD_HASH}"
+    # An overlong URL must not execute even a complete command at its start.
+    enabled = server.get_json("jc")["en"]
+    url = f"/cv?pw={PASSWORD_HASH}&en={1-enabled}&padding=" + "x" * 8200
+    reply = server.raw_http(f"GET {url} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+    assert reply.startswith(b"HTTP/1.1 414"), reply[:80]
+    assert server.get_json("jc")["en"] == enabled
 
     def request(content_length):
         return (
@@ -843,6 +849,9 @@ def check_sprinkler_logs(server):
 
 def check_debug(value):
     require_keys("db", value, ["sprlog_fail", "sprlog_mismatch"])
+    require_keys("db", value, ["uptime_s", "loop_max_ms", "peak_ms"])
+    require_keys("peak_ms", value["peak_ms"], ["network", "mqtt", "watering", "sync", "weather", "notify"])
+    assert all(isinstance(ms, int) and ms >= 0 for ms in value["peak_ms"].values())
     assert value["sprlog_fail"] == 0
     assert value["sprlog_mismatch"] == 0
 
@@ -976,6 +985,34 @@ def check_cycle_runtime(server):
         server.get_json("cv", {"rsn": 1, "re": 0})
         path.unlink(missing_ok=True)
     print("PASS cycle/soak runtime admission integration")
+
+
+def check_disabled_programs(server):
+    # Jump the controller clock, not the host clock. Stay away from the
+    # minute boundary while installing two adjacent single-run programs.
+    while server.get_json("jc")["devt"] % 60 >= 55:
+        time.sleep(0.2)
+    tz = server.get_json("jo")["tz"]
+    now = server.get_json("jc")["devt"]
+    assert server.get_json("cv", {"en": 0})["result"] == 1
+    for offset, enabled in [(1, False), (2, True)]:
+        day, seconds = divmod(now + offset * 900, 86400)
+        for i in range(2):
+            packed = json.dumps([81, day >> 8, day & 255, [seconds // 60, -1, -1, -1],
+                                 [15 if j == i else 0 for j in range(8)]], separators=(",", ":"))
+            assert server.get_json("cp", {"pid": -1, "v": packed, "name": f"Once {i}"})["result"] == 1
+        if enabled:
+            assert server.get_json("cv", {"en": 1})["result"] == 1
+        assert server.get_json("co", {"tz": tz + offset})["result"] == 1
+        deadline = time.monotonic() + 3
+        while server.get_json("jp")["nprogs"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        log = Path(server.log_file.name).read_text()
+        assert log.count("test: program notification") == (2 if enabled else 0), log[-500:]
+        assert server.get_json("jp")["nprogs"] == 0
+        if not enabled:
+            assert not any(server.get_json("js")["sn"])
+    print("PASS disabled schedules, adjacent single-run expiry and re-enable")
 
 
 def check_program_daterange_defaults(server):
@@ -1164,6 +1201,8 @@ def main():
         check_atomic_admission(server)
     with DemoServer(binary, args.port) as server:
         check_program_daterange_defaults(server)
+    with DemoServer(binary, args.port) as server:
+        check_disabled_programs(server)
 
 
 if __name__ == "__main__":

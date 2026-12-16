@@ -374,7 +374,7 @@ unsigned char ProgramStruct::check_match(time_os_t t, bool *to_delete) {
 
 		if (starttime_type) {
 			// given start time type
-			unsigned char maxStartTime = -1;
+			int16_t maxStartTime = -1;
 			for(unsigned char i=0;i<MAX_NUM_STARTTIMES;i++) {
 				if (starttime_decode(starttimes[i]) > maxStartTime){
 					maxStartTime = starttime_decode(starttimes[i]);

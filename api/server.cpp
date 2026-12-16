@@ -24,11 +24,13 @@
 #include "server.h"
 #include "../types.h"
 #include "../OpenSprinkler.h"
+#include "platform/loop_stats.h"
 #include "services/sensor_ports.h"
 #include "../core/program.h"
 #include "../bfiller.h"
 #include "../services/weather.h"
 #include "../services/mqtt.h"
+#include "services/notifier.h"
 #include "../services/firmware_update.h"
 #include "../core/scheduler.h"
 #include "../core/bundle.h"
@@ -1109,9 +1111,11 @@ void server_change_options(OTF_PARAMS_DEF)
 	if(findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("email"), true, &keyfound)) {
 		strStripOuterBraces(tmp_buffer);
 		if (!os.sopt_save(SOPT_EMAIL_OPTS, tmp_buffer)) storage_ok = false;
+		else NotifQueue::clear_pending_mail();
 	} else if (keyfound) {
 		tmp_buffer[0]=0;
 		if (!os.sopt_save(SOPT_EMAIL_OPTS, tmp_buffer)) storage_ok = false;
+		else NotifQueue::clear_pending_mail();
 	}
 
 	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("dname"), true)) {
@@ -2757,6 +2761,17 @@ void server_json_debug(OTF_PARAMS_DEF) {
 	#endif
 
 	bfill.emit_p(PSTR("{"));
+	const LoopStats& stats = loop_stats;
+	bfill.emit_p(PSTR("\"uptime_s\":$L,\"loop_max_ms\":$L,\"peak_ms\":{\"network\":$L,\"mqtt\":$L,"
+		"\"watering\":$L,\"sync\":$L,\"weather\":$L,\"notify\":$L},"),
+		stats.uptime_s, stats.loop_max_ms, stats.network_ms, stats.mqtt_ms,
+		stats.watering_ms, stats.sync_ms, stats.weather_ms, stats.notify_ms);
+	#if defined(ESP32)
+	bfill.emit_p(PSTR("\"reset_reason\":$D,\"stack_min\":$L,"),
+		(int)esp_reset_reason(), (uint32_t)uxTaskGetStackHighWaterMark(nullptr));
+	#elif defined(ESP8266)
+	bfill.emit_p(PSTR("\"reset_reason\":$D,"), (int)ESP.getResetInfoPtr()->reason);
+	#endif
 	#if defined(ARDUINO)
 	bfill.emit_p(PSTR("\"hostname\":\"$S\","), hostname_effective());
 	#endif
@@ -3324,15 +3339,12 @@ void initialize_otf() {
 // due to lwip not supporting UDP, we have to use configTime and time() functions
 // othewise, using UDP is much faster for NTP sync
 uint32_t getNtpTime() {
-	static bool configured = false;
+	static uint8_t configured_ip[4];
 	static char customAddress[16];
-	if(!configured) {
-		unsigned char ntpip[4] = {
-		os.iopts[IOPT_NTP_IP1],
-		os.iopts[IOPT_NTP_IP2],
-		os.iopts[IOPT_NTP_IP3],
-		os.iopts[IOPT_NTP_IP4]};	// todo: handle changes to ntpip dynamically
-		if (!os.iopts[IOPT_NTP_IP1] || os.iopts[IOPT_NTP_IP1] == '0') {
+	static bool configured = false;
+	const uint8_t *ntpip = &os.iopts[IOPT_NTP_IP1];
+	if (!configured || memcmp(configured_ip, ntpip, sizeof configured_ip) != 0) {
+		if (!ntpip[0]) {
 			DEBUG_PRINTLN(F("using default time servers"));
 			configTime(0, 0, "time.google.com", "time.nist.gov", "time.windows.com");
 		} else {
@@ -3342,6 +3354,7 @@ uint32_t getNtpTime() {
 			customAddress[sizeof customAddress - 1] = 0;
 			configTime(0, 0, customAddress, "time.google.com", "time.nist.gov");
 		}
+		memcpy(configured_ip, ntpip, sizeof configured_ip);
 		configured = true;
 	}
 	unsigned char tries = 0;

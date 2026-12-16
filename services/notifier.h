@@ -43,9 +43,12 @@ struct NotifNodeStruct {
 class NotifQueue {
 public:
 	// Insert a new notification element
-	static bool add(uint16_t t, uint32_t l=0, float f=0.f, uint8_t b=0, float f2=0.f);
+	static bool add(uint16_t t, uint32_t l=0, float f=0.f, uint8_t b=0, float f2=0.f,
+		const char *program_name=nullptr);
 	// Clear all elements (i.e. empty the queue)
 	static void clear();
+	// Pending messages own snapshots of the previous SMTP credentials.
+	static void clear_pending_mail();
 	// Run/Process elements. By default process 1 at a time. If n<=0, process all.
 	static bool run(int n=1);
 protected:

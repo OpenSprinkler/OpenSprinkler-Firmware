@@ -26,6 +26,16 @@
 #include "external/ArduinoJson.hpp"
 #include "../api/server.h"
 #include "sensors/flow_rate.h"
+#include <memory>
+#if !defined(ARDUINO) || defined(ESP32)
+#include "platform/clock.h"
+#include <atomic>
+#include <new>
+#if !defined(ARDUINO)
+#include <pthread.h>
+#include <signal.h>
+#endif
+#endif
 #if defined(ESP32)
 #include "EMailSender.h"
 #endif
@@ -34,6 +44,8 @@ uint8_t NotifQueue::nqueue = 0;
 uint8_t NotifQueue::head = 0;
 uint8_t NotifQueue::tail = 0;
 NotifNodeStruct NotifQueue::queue[NOTIF_QUEUE_MAXSIZE];
+// Only allocate names for subscribed program events, not every queue slot.
+static std::unique_ptr<char[]> program_names[NOTIF_QUEUE_MAXSIZE];
 
 extern OpenSprinkler os;
 extern ProgramData pd;
@@ -182,7 +194,7 @@ struct NotifBuffers {
 
 static void format_notification(uint16_t type, uint32_t lval, float fval,
                                  uint8_t bval, float fval2,
-                                 NotifBuffers &bufs) {
+                                 NotifBuffers &bufs, const char *program_name) {
 	uint32_t flowrate100 = (((uint32_t)os.iopts[IOPT_PULSE_RATE_1])<<8) + os.iopts[IOPT_PULSE_RATE_0];
 
 	switch (type) {
@@ -308,19 +320,17 @@ static void format_notification(uint16_t type, uint32_t lval, float fval,
 			strncat_P(bufs.payload, PSTR("}"), bufs.payload_cap - strlen(bufs.payload) - 1);
 
 			if (fval < 0) {
-				strcat_P(bufs.body, PSTR("skipped"));
-				if (bval > 0) strcat_P(bufs.body, PSTR(" due to weather restriction."));
+				strcat_P(bufs.body, PSTR("skipped "));
 			} else {
 				if (bval) strcat_P(bufs.body, PSTR("manually scheduled "));
 				else      strcat_P(bufs.body, PSTR("automatically scheduled "));
 			}
 			if (lval == RUNONCE_PID) {
 				strcat_P(bufs.body, PSTR("Run-once program"));
-			} else if (lval < pd.nprograms) {
-				ProgramStruct prog;
-				pd.read(lval, &prog);
-				strcat(bufs.body, prog.name);
+			} else {
+				strcat(bufs.body, program_name ? program_name : "program");
 			}
+			if (fval < 0 && bval > 0) strcat_P(bufs.body, PSTR(" due to weather restriction."));
 			if (fval > 0) {
 				snprintf_P(bufs.body + strlen(bufs.body), bufs.body_cap - strlen(bufs.body),
 				           PSTR(". Adjustments: Weather->%d%%, Sensor->%.2f%%, Total->%.2f%%."),
@@ -542,6 +552,94 @@ static void send_email(const EmailConfig &cfg, const char *subject, const char *
 #endif
 }
 
+#if !defined(ARDUINO) || defined(ESP32)
+namespace {
+// Only the main loop touches the queue. Transfer one owned snapshot to the
+// sender, never pointers into tmp_buffer or the reusable JSON document.
+struct EmailJob {
+	EmailConfig config;
+	const char *subject, *body;
+	uint32_t created;
+	char *text;
+
+	~EmailJob() { delete[] text; }
+};
+
+constexpr unsigned mail_capacity = 8;
+EmailJob *pending_mail[mail_capacity];
+unsigned mail_count = 0;
+std::atomic<bool> sending{false};
+
+void queue_mail(const EmailConfig& cfg, const char *subject, const char *body) {
+	if (mail_count == mail_capacity || !cfg.host || !cfg.user || !cfg.pass || !cfg.recipient) return;
+	const size_t bytes = strlen(cfg.host) + strlen(cfg.user) + strlen(cfg.pass) +
+		strlen(cfg.recipient) + strlen(subject) + strlen(body) + 6;
+	auto *job = new (std::nothrow) EmailJob{};
+	if (!job) return;
+	char *cursor = job->text = new (std::nothrow) char[bytes];
+	if (!cursor) {
+		delete job;
+		return;
+	}
+	auto copy = [&cursor](const char *s) {
+		char *start = cursor;
+		size_t n = strlen(s) + 1;
+		memcpy(cursor, s, n);
+		cursor += n;
+		return start;
+	};
+	job->config = {copy(cfg.host), cfg.port, copy(cfg.user), copy(cfg.pass), copy(cfg.recipient), true};
+	job->subject = copy(subject);
+	job->body = copy(body);
+	job->created = monotonic_millis();
+	pending_mail[mail_count++] = job;
+}
+
+#if defined(ESP32)
+void deliver_mail(void *data) {
+#else
+void *deliver_mail(void *data) {
+	sigset_t mask;
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGPIPE);
+	pthread_sigmask(SIG_BLOCK, &mask, nullptr);
+#endif
+	auto *job = static_cast<EmailJob *>(data);
+	send_email(job->config, job->subject, job->body);
+	delete job;
+	sending.store(false);
+#if defined(ESP32)
+	vTaskDelete(nullptr);
+#else
+	return nullptr;
+#endif
+}
+
+void start_mail() {
+	while (mail_count && !sending.load()) {
+		auto *job = pending_mail[0];
+		--mail_count;
+		memmove(pending_mail, pending_mail + 1, mail_count * sizeof(*pending_mail));
+		if (monotonic_millis() - job->created < 120000UL) {
+			sending.store(true);
+#if defined(ESP32)
+			if (xTaskCreate(deliver_mail, "smtp", 12288, job, 1, nullptr) == pdPASS) return;
+#else
+			pthread_t worker;
+			if (pthread_create(&worker, nullptr, deliver_mail, job) == 0) {
+				pthread_detach(worker);
+				return;
+			}
+#endif
+			sending.store(false);
+		}
+		// An expired message or failed task creation must never block watering.
+		delete job;
+	}
+}
+}
+#endif
+
 bool is_notif_enabled(uint16_t type) {
 	uint16_t notif = (uint16_t)os.iopts[IOPT_NOTIF_ENABLE] | ((uint16_t)os.iopts[IOPT_NOTIF2_ENABLE] << 8);
 	return  (notif&type) != 0;
@@ -560,11 +658,22 @@ void ip2string(char* str, size_t str_len, unsigned char ip[4]) {
 	snprintf_P(str+strlen(str), str_len, PSTR("%d.%d.%d.%d"), ip[0], ip[1], ip[2], ip[3]);
 }
 
-bool NotifQueue::add(uint16_t t, uint32_t l, float f, uint8_t b, float f2) {
+bool NotifQueue::add(uint16_t t, uint32_t l, float f, uint8_t b, float f2, const char *program_name) {
+	#if defined(DEMO) && defined(OS_TEST_NOTIFICATIONS)
+	if (t == NOTIFY_PROGRAM_SCHED) fprintf(stderr, "test: program notification\n");
+	#endif
 		if (!is_notif_enabled(t)) { // if not subscribed to this type, return
 		return false;
 	}
 	if(nqueue<NOTIF_QUEUE_MAXSIZE) {
+		if (t == NOTIFY_PROGRAM_SCHED && l != RUNONCE_PID && program_name) {
+			auto& name = program_names[tail];
+			name.reset(new (std::nothrow) char[PROGRAM_NAME_SIZE + 1]);
+			if (name) {
+				strncpy(name.get(), program_name, PROGRAM_NAME_SIZE);
+				name[PROGRAM_NAME_SIZE] = 0;
+			}
+		}
 		queue[tail] = NotifNodeStruct(t, l, f, b, f2);
 		tail = (tail + 1 )% NOTIF_QUEUE_MAXSIZE;
 		nqueue++;
@@ -575,21 +684,33 @@ bool NotifQueue::add(uint16_t t, uint32_t l, float f, uint8_t b, float f2) {
 	return false;
 }
 
+void NotifQueue::clear_pending_mail() {
+	#if !defined(ARDUINO) || defined(ESP32)
+	while (mail_count) delete pending_mail[--mail_count];
+	#endif
+}
+
 void NotifQueue::clear() {
+	clear_pending_mail();
+	for (auto& name : program_names) name.reset();
 	nqueue = 0;
 	head = 0;
 	tail = 0;
 }
 
-void push_message(uint16_t type, uint32_t lval, float fval, uint8_t bval, float fval2=0.f);
+static void push_message(const NotifNodeStruct& node, const char *program_name);
 
 bool NotifQueue::run(int n) {
+	#if !defined(ARDUINO) || defined(ESP32)
+	start_mail();
+	#endif
 	if(nqueue == 0) return false; // queue is empty
 	if(n<=0 || n>nqueue) n=nqueue;
 	while(nqueue!=0 && n!=0) {
 		NotifNodeStruct* node = &queue[head];
+		auto name = std::move(program_names[head]);
 		head = (head + 1) % NOTIF_QUEUE_MAXSIZE;
-		push_message(node->type, node->lval, node->fval, node->bval, node->fval2);
+		push_message(*node, name.get());
 		nqueue--;
 		n--;
 		DEBUG_PRINTF("NotifQueue::run (type %d) [%d|%d|%d]\n", node->type, nqueue, head, tail);
@@ -600,7 +721,8 @@ bool NotifQueue::run(int n) {
 #define PUSH_TOPIC_LEN	120
 #define PUSH_PAYLOAD_LEN TMP_BUFFER_SIZE
 
-void push_message(uint16_t type, uint32_t lval, float fval, uint8_t bval, float fval2) {
+static void push_message(const NotifNodeStruct& node, const char *program_name) {
+	const uint16_t type = node.type;
 	if (!is_notif_enabled(type)) {
 		return;
 	}
@@ -658,7 +780,7 @@ void push_message(uint16_t type, uint32_t lval, float fval, uint8_t bval, float 
 		subject + subject_prefix_len,
 		(size_t)(sizeof(subject) - subject_prefix_len)
 	};
-	format_notification(type, lval, fval, bval, fval2, bufs);
+	format_notification(type, node.lval, node.fval, node.bval, node.fval2, bufs, program_name);
 
 	// Dispatch. Each integration has its own gating: empty buffers → skip.
 	if (mqtt_enabled && topic[0] && payload[0]) {
@@ -672,7 +794,12 @@ void push_message(uint16_t type, uint32_t lval, float fval, uint8_t bval, float 
 			send_ifttt(tmp_buffer);
 		}
 		if (email_enabled) {
+			#if !defined(ARDUINO) || defined(ESP32)
+			queue_mail(email_cfg, subject, tmp_buffer);
+			start_mail();
+			#else
 			send_email(email_cfg, subject, tmp_buffer);
+			#endif
 		}
 	}
 }

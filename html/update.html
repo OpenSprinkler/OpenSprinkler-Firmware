@@ -450,7 +450,13 @@
 
     // --- Main page logic ---
     function id(s) { return document.getElementById(s); }
-    const apiBase = '//' + window.location.hostname + ':8080/update';
+    // HTTPS is terminated by a reverse proxy. Keep its origin and path prefix.
+    // Plain HTTP proxies can opt in; never take a destination URL from a link.
+    const sameOrigin = location.protocol === 'https:' ||
+        new URLSearchParams(location.search).get('proxy') === '1';
+    const apiBase = sameOrigin
+        ? location.origin + location.pathname.replace(/\/update(?:\.html)?\/?$/, '') + '/update'
+        : '//' + location.hostname + ':8080/update';
     let deviceInfo = null;
     let firmwareBase = '';
     let releases = [];
@@ -528,7 +534,7 @@
         set_busy(true);
         show_msg('Loading update information...', 'gray');
         try {
-			const infoResponse = await fetch_with_timeout(apiBase + '/info', {cache: 'no-store'});
+			const infoResponse = await fetch_with_timeout(apiBase + '/info', {cache: 'no-store', redirect: 'error'});
             if (!infoResponse.ok) throw new Error('The controller did not return update information.');
             deviceInfo = await infoResponse.json();
             id('file').accept = deviceInfo.extension || '';
@@ -820,6 +826,7 @@
 			allow_downgrade: allowDowngrade ? '1' : '0'
 		});
 		const response = await fetch_with_timeout(apiBase + '/prepare?' + query, {
+			redirect: 'error',
 			method: 'POST',
 			headers: {'Content-Type': 'application/octet-stream'},
 			body: release.descriptorBytes
@@ -837,7 +844,7 @@
 		// A large rejected body can hide its early 401 behind a TCP reset in browsers.
 		const checkQuery = new URLSearchParams();
 		checkQuery.set(verified ? 'token' : 'pw', credential);
-		const check = await fetch_with_timeout(apiBase + '/check?' + checkQuery, {cache: 'no-store'});
+		const check = await fetch_with_timeout(apiBase + '/check?' + checkQuery, {cache: 'no-store', redirect: 'error'});
 		if (check.status === 401) throw new Error('Authentication failed. Check the device password.');
 		if (check.status === 409) throw new Error('The updater is busy. Wait before trying again.');
 		if (!check.ok || (await check.json()).result !== 1)

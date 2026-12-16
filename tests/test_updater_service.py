@@ -66,10 +66,13 @@ uint32_t verify_ssl(const void*,const void*d,size_t n,const br_ec_public_key*k,c
 using br_ecdsa_vrfy=decltype(&verify_ssl);
 br_ecdsa_vrfy br_ecdsa_vrfy_asn1_get_default(){return verify_ssl;}
 #define make_stack_thunk(fn) extern "C" uint32_t thunk_##fn(const uint8_t*d,const uint8_t*s,size_t n){return fn(d,s,n);}
+#define UPDATE_ERROR_SPACE 4
 struct Flash {
+ unsigned error=0;
+ unsigned getError(){return error;}
  bool started=false,write_ok=true,end_ok=true;size_t size=0;unsigned commits=0,begins=0;
  std::vector<uint8_t>data;
- bool begin(size_t n){++begins;started=true;size=n;data.clear();return true;}
+ bool begin(size_t n){++begins;if(error)return false;started=true;size=n;data.clear();return true;}
  size_t write(uint8_t*p,size_t n){if(!write_ok)return 0;data.insert(data.end(),p,p+n);return n;}
  bool end(bool partial){bool ok=end_ok && started && (partial || data.size()==size);
    if(ok)++commits;started=false;return ok;}
@@ -97,6 +100,13 @@ int main(int argc,char**argv){
  assert(firmware_update.begin_verified("fw.bin",token));assert(!firmware_update.token_valid(token));
  assert(stream() && Update.commits==0 && Update.data.size()==image.size()-1);
  firmware_update.abort_upload();assert(Update.commits==0);
+ for(unsigned error:{4u,8u}){
+   Update.error=error;
+   assert(prepare());assert(firmware_update.begin_verified("fw.bin",token));
+   assert(!stream() && Update.commits==0);
+   assert(strstr(firmware_update.message(),error==4?"Not enough OTA space":"error 8"));
+ }
+ Update.error=0;
  assert(prepare());assert(firmware_update.begin_verified("fw.bin",token));
  image.back()^=1;assert(stream());assert(!firmware_update.finish_verified() && Update.commits==0);image.back()^=1;
  assert(prepare());assert(firmware_update.begin_verified("fw.bin",token));

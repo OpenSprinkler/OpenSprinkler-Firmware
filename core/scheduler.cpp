@@ -1016,7 +1016,7 @@ static __attribute__((noinline)) RunAdmission prepare_manual_program(unsigned ch
 	prepare_program_run(prog, wl, sensor_adj, false, durations);
 	const auto result = scheduler_enqueue_run(durations, order, RUNONCE_PID, qo == QUEUE_OPTION_REPLACE);
 	if(result == RunAdmission::Accepted) {
-		if (pid > 0 && pid < 255) notif.add(NOTIFY_PROGRAM_SCHED, pid-1, wl, 1, sensor_adj);
+		if (pid > 0 && pid < 255) notif.add(NOTIFY_PROGRAM_SCHED, pid-1, wl, 1, sensor_adj, prog.name);
 	}
 	return result;
 }

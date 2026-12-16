@@ -44,9 +44,10 @@
 #include "storage/maintenance.h"
 #include "storage/sprinkler_log.h"
 #include "external/ArduinoJson.hpp"
+#include "platform/clock.h"
 
 #if defined(ESP32)
-#include <WebServer.h>
+#include "platform/update_server.h"
 #include <esp_mac.h>
 #endif
 
@@ -675,8 +676,7 @@ void OpenSprinkler::reboot_dev(uint8_t cause) {
 #include "etherport.h"
 #include <sys/reboot.h>
 #include <stdlib.h>
-#include <sys/ioctl.h>
-#include <net/if.h>
+#include "platform/linux_mac.h"
 #include "util/utils.h"
 #include "api/server.h"
 
@@ -712,33 +712,21 @@ bool detect_i2c(int addr) {
 }
 #endif
 
-// Return mac of first recognised interface and fallback to software mac
-// Note: on OSPi, operating system handles interface allocation so 'wired' ignored
+// Preserve the legacy display fallback but don't use it as a unique identity.
 bool OpenSprinkler::load_hardware_mac(unsigned char* mac, bool wired) {
-	const char * if_names[]  = { "eth0", "eth1", "wlan0", "wlan1" };
-	struct ifreq ifr;
-	int fd;
-
-	// Fallback to asoftware mac if interface not recognised
+	struct ifaddrs *interfaces = nullptr;
+	if (getifaddrs(&interfaces) == 0) {
+		const bool found = select_linux_mac(interfaces, mac);
+		freeifaddrs(interfaces);
+		if (found) return true;
+	}
 	mac[0] = 0x00;
 	mac[1] = 0x69;
 	mac[2] = 0x69;
 	mac[3] = 0x2D;
 	mac[4] = 0x31;
 	mac[5] = iopts[IOPT_DEVICE_ID];
-
-	if ((fd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) return true;
-
-	// Returns the mac address of the first interface if multiple active
-	for (unsigned int i = 0; i < sizeof(if_names)/sizeof(const char *); i++) {
-		strncpy(ifr.ifr_name, if_names[i], sizeof(ifr.ifr_name));
-		if (ioctl(fd, SIOCGIFHWADDR, &ifr) != -1) {
-			memcpy(mac, ifr.ifr_hwaddr.sa_data, 6);
-			break;
-		}
-	}
-	close(fd);
-	return true;
+	return false;
 }
 
 /** Reboot controller */
@@ -762,9 +750,11 @@ void OpenSprinkler::update_dev() {
 #endif // end network init functions
 
 /** Initialize LCD */
+static int16_t last_brightness = -1;
 #if defined(USE_DISPLAY)
 void OpenSprinkler::lcd_start() {
 	// initialize SSD1306
+	last_brightness = -1;
 	lcd.init();
 	lcd.begin();
 	flash_screen();
@@ -3342,12 +3332,20 @@ void OpenSprinkler::ui_set_options(int oid)
 void OpenSprinkler::lcd_set_contrast() {
 }
 
-/** Set LCD brightness (using PWM) */
+/** Set OLED power and contrast. The driver doesn't report command failures,
+ * so refresh occasionally even if the requested level hasn't changed. */
 void OpenSprinkler::lcd_set_brightness(unsigned char value) {
-	if (value) {lcd.displayOn();lcd.setBrightness(255); }
-	else {
-		if(iopts[IOPT_LCD_DIMMING]==0) lcd.displayOff();
-		else { lcd.displayOn();lcd.setBrightness(iopts[IOPT_LCD_DIMMING]); }
+	static uint32_t last_command = 0;
+	const uint8_t level = value ? 255 : iopts[IOPT_LCD_DIMMING];
+	const uint32_t now = monotonic_millis();
+	if (last_brightness == level && now - last_command < 30000UL) return;
+	last_brightness = level;
+	last_command = now;
+	if (!level) {
+		lcd.displayOff();
+	} else {
+		lcd.displayOn();
+		lcd.setBrightness(level);
 	}
 }
 

@@ -28,6 +28,7 @@
 #include "core/bundle.h"
 #include "core/program.h"
 #include "platform/clock.h"
+#include "platform/loop_stats.h"
 #include "services/weather.h"
 #include "api/server.h"
 #include "services/mqtt.h"
@@ -689,8 +690,11 @@ static __attribute__((noinline)) RunAdmission admit_scheduled_program(
 }
 
 /** Main Loop */
+LoopStats loop_stats;
+
 void do_loop()
 {
+	loop_stats.begin(monotonic_millis());
 	static uint32_t flowpoll_timeout = 0;
 	static bool flow_was_enabled = false;
 	bool flow_enabled = os.iopts[IOPT_SENSOR1_TYPE] == SENSOR_TYPE_FLOW;
@@ -929,6 +933,7 @@ void do_loop()
 #endif	// Process Ethernet packets
 
 	// Start up MQTT when we have a network connection
+	loop_stats.finish(loop_stats.network_ms, monotonic_millis());
 	if (os.status.req_mqtt_restart && os.network_connected()) {
 		DEBUG_PRINTLN(F("req_mqtt_restart"));
 		os.mqtt.begin();
@@ -936,6 +941,7 @@ void do_loop()
 		os.mqtt.subscribe();
 	}
 	os.mqtt.loop();
+	loop_stats.finish(loop_stats.mqtt_ms, monotonic_millis());
 	os.apply_all_station_bits(overcurrent_monitor);
 	process_pending_overcurrent();
 
@@ -1029,8 +1035,10 @@ void do_loop()
 
 			apply_monthly_adjustment(curr_time); // check and apply monthly adjustment here, if it's selected
 
-			// check through all programs
-			for(pid=0; pid<pd.nprograms; pid++) {
+			// Keep IDs stable for all events in this minute. Remove expired
+			// entries in reverse order after taking the notification snapshots.
+			uint8_t expired[(MAX_NUM_PROGRAMS + 7) / 8] = {};
+			for(pid=0; pid<pd.nprograms; ++pid) {
 				pd.read(pid, &prog);	// todo future: reduce load time
 				bool will_delete = false;
 				unsigned char runcount = prog.check_match(curr_time, &will_delete);
@@ -1040,6 +1048,10 @@ void do_loop()
 					if(os.iopts[IOPT_REMOTE_EXT_MODE]) continue;
 					const bool repeated_runonce =
 						strncmp_P(prog.name, PSTR(RUNONCE_REPEAT_PREFIX), sizeof(RUNONCE_REPEAT_PREFIX) - 1) == 0;
+					// Match the scheduler's manual / Run-Once exemption. A disabled
+					// schedule is neither an admitted nor a weather-skipped event.
+					if (will_delete) expired[pid / 8] |= 1U << (pid % 8);
+					if (!os.status.enabled && !repeated_runonce) continue;
 					const unsigned char queue_pid = repeated_runonce ? RUNONCE_PID : pid + 1;
 					const unsigned char notif_pid = repeated_runonce ? RUNONCE_PID : pid;
 					// program match found
@@ -1053,18 +1065,18 @@ void do_loop()
 					const auto admission = admit_scheduled_program(prog, wl, sensor_adj, order, queue_pid);
 					if(admission == RunAdmission::Accepted) {
 						match_found = true;
-						notif.add(NOTIFY_PROGRAM_SCHED, notif_pid, prog.use_weather?wl:100, 0, sensor_adj);
+						notif.add(NOTIFY_PROGRAM_SCHED, notif_pid, prog.use_weather?wl:100, 0, sensor_adj, prog.name);
 					} else if (admission == RunAdmission::Empty) {
 						// program being skipped e.g. due to 0% watering level
 						notif.add(NOTIFY_PROGRAM_SCHED, notif_pid, -1,
-							weather_response_is_current(monotonic_millis()) ? wt_restricted : 0);
-					}
-					//delete run-once if on final runtime (stations have already been queued)
-					if(will_delete){
-						pd.del(pid);
+							weather_response_is_current(monotonic_millis()) ? wt_restricted : 0, 0.f, prog.name);
 					}
 				}// if check_match
 			}// for pid
+			while (pid) {
+				--pid;
+				if (expired[pid / 8] & (1U << (pid % 8))) pd.del(pid);
+			}
 
 			// calculate start and end time
 			if (match_found) {
@@ -1193,6 +1205,7 @@ void do_loop()
 		}
 
 		// perform ntp sync
+		loop_stats.finish(loop_stats.watering_ms, monotonic_millis());
 		// instead of using curr_time, which may change due to NTP sync itself
 		// we use Arduino's millis() method
 		if (curr_time % NTP_SYNC_INTERVAL == 0) os.status.req_ntpsync = 1;
@@ -1202,13 +1215,16 @@ void do_loop()
 		// check network connection
 		if (curr_time && (curr_time % CHECK_NETWORK_INTERVAL==0))  os.status.req_network = 1;
 		check_network();
+		loop_stats.finish(loop_stats.sync_ms, monotonic_millis());
 
 		// check weather
 		check_weather();
+		loop_stats.finish(loop_stats.weather_ms, monotonic_millis());
 
 		// process notifier events
 		if(os.network_connected()) {
 			notif.run();
+			loop_stats.finish(loop_stats.notify_ms, monotonic_millis());
 		}
 
 		if(os.weather_update_flag & WEATHER_UPDATE_WL) {

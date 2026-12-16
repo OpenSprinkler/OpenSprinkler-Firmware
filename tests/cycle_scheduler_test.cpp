@@ -66,7 +66,7 @@ bool sensor_available(uint8_t) { return false; }
 bool bundle_is_station(uint8_t sid) { return bundle_min[sid] != 0; }
 uint16_t bundle_minimum_duration(uint8_t sid) { return bundle_min[sid]; }
 bool bundle_bound_to_master(uint8_t sid, uint8_t master) { return bindings[sid] & (1 << master); }
-bool NotifQueue::add(uint16_t t, uint32_t l, float f, uint8_t b, float f2) {
+bool NotifQueue::add(uint16_t t, uint32_t l, float f, uint8_t b, float f2, const char *) {
 	notifications.emplace_back(t, l, f, b, f2);
 	return true;
 }
