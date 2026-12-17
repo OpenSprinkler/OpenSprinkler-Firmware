@@ -436,6 +436,11 @@ unsigned char OpenSprinkler::start_network() {
 	}
 
 	if((useEth || get_wifi_mode()==OS_WIFI_MODE_STA) && otc.en>0 && otc.token.length()>=DEFAULT_OTC_TOKEN_LENGTH) {
+		#ifdef OTF_ESP32_WSS
+		if (otc.server == DEFAULT_OTC_SERVER_DEV && otc.port == DEFAULT_OTC_PORT_DEV) {
+			otf = new OTF::OpenThingsFramework(httpport, "ws.openthings.io", 443, otc.token, true, ether_buffer, ETHER_BUFFER_SIZE);
+		} else
+		#endif
 		otf = new OTF::OpenThingsFramework(httpport, otc.server, otc.port, otc.token, false, ether_buffer, ETHER_BUFFER_SIZE);
 		DEBUG_PRINTLN(F("Started OTF with remote connection"));
 	} else {

@@ -2762,6 +2762,13 @@ void server_json_debug(OTF_PARAMS_DEF) {
 
 	bfill.emit_p(PSTR("{"));
 	const LoopStats& stats = loop_stats;
+	#ifdef OTF_ESP32_WSS
+	extern uint32_t wss_dns_ms, wss_tcp_setup_ms, wss_tls_ms, wss_stack_min;
+	bfill.emit_p(PSTR("\"wss_stack_min\":$L,"), wss_stack_min);
+	bfill.emit_p(PSTR("\"system_utc\":$L,\"controller_utc\":$L,"), (uint32_t)time(nullptr), (uint32_t)now());
+	bfill.emit_p(PSTR("\"wss_ms\":{\"dns\":$L,\"tcp_setup\":$L,\"tls\":$L},"),
+		wss_dns_ms, wss_tcp_setup_ms, wss_tls_ms);
+	#endif
 	bfill.emit_p(PSTR("\"uptime_s\":$L,\"loop_max_ms\":$L,\"peak_ms\":{\"network\":$L,\"mqtt\":$L,"
 		"\"watering\":$L,\"sync\":$L,\"weather\":$L,\"notify\":$L},"),
 		stats.uptime_s, stats.loop_max_ms, stats.network_ms, stats.mqtt_ms,
