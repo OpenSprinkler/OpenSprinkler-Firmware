@@ -79,6 +79,10 @@ void connect_worker(void *) {
 }
 }
 
+bool cloudSetupReady() {
+	return job.state.load() == Idle && now() >= min_utc;
+}
+
 uint32_t startCloudSocket(const char *host, uint16_t port) {
 	const time_t utc = now();
 	if (utc < min_utc || job.state.load() != Idle || strlen(host) >= sizeof(job.host)) return 0;
