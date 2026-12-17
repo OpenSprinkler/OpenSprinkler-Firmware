@@ -36,6 +36,9 @@
 #include "storage/logging.h"
 #include "services/notifier.h"
 #include "services/firmware_update.h"
+#if defined(ARDUINO)
+#include "platform/ntp_sync.h"
+#endif
 #include "sensors/flow_rate.h"
 #include "sensors/flow_rate_window.h"
 
@@ -44,14 +47,12 @@
 	ESP8266WebServer *update_server = NULL;
 	DNSServer *dns = NULL;
 	bool useEth = false; // tracks whether we are using WiFi or wired Ether connection
-	uint32_t getNtpTime();
 #elif defined(ESP32)
 	#include <Arduino.h>
 	#include "platform/update_server.h"
 	WebServer *update_server = NULL;
 	DNSServer *dns = NULL;
 	bool useEth = false;
-	uint32_t getNtpTime();
 #else // header and defs for RPI/Linux
 	#include <dirent.h>
 	#include <unistd.h>
@@ -96,7 +97,6 @@ const char *user_agent_string = "OpenSprinkler/" TOSTRING(OS_FW_VERSION) "#" TOS
 
 // Small variations have been added to the timing values below
 // to minimize conflicting events
-#define NTP_SYNC_INTERVAL       86413L  // NTP sync interval (in seconds)
 #define CHECK_NETWORK_INTERVAL  601     // Network checking timeout (in seconds)
 #define CHECK_WEATHER_TIMEOUT   21613L  // Weather check interval (in seconds)
 #define LCD_BACKLIGHT_TIMEOUT     15    // LCD backlight timeout (in seconds))
@@ -1206,10 +1206,6 @@ void do_loop()
 
 		// perform ntp sync
 		loop_stats.finish(loop_stats.watering_ms, monotonic_millis());
-		// instead of using curr_time, which may change due to NTP sync itself
-		// we use Arduino's millis() method
-		if (curr_time % NTP_SYNC_INTERVAL == 0) os.status.req_ntpsync = 1;
-		//if((millis()/1000) % NTP_SYNC_INTERVAL==15) os.status.req_ntpsync = 1;
 		perform_ntp_sync();
 
 		// check network connection
@@ -1314,37 +1310,16 @@ static void check_network() {
 	#endif
 }
 
-/** Perform NTP sync */
 static void perform_ntp_sync() {
-	#if defined(ARDUINO)
-	// do not perform ntp if this option is disabled, or if a program is currently running
-	if (!os.iopts[IOPT_USE_NTP] || os.status.program_busy) return;
-	// do not perform ntp if network is not connected
-	if (!os.network_connected()) return;
-
-	if (os.status.req_ntpsync) {
-		os.status.req_ntpsync = 0;
-		if (!ui_state) {
-			os.lcd_print_line_clear_pgm(PSTR("NTP Syncing..."),1);
-		}
-		DEBUG_PRINTLN(F("NTP Syncing..."));
-		static uint32_t last_ntp_result = 0;
-		uint32_t t = getNtpTime();
-		if(last_ntp_result>3 && t>last_ntp_result-3 && t<last_ntp_result+3) {
-			DEBUG_PRINTLN(F("error: result too close to last"));
-			t = 0;	// invalidate the result
-		} else {
-			last_ntp_result = t;
-		}
-		if (t>0) {
-			setTime(t);
-			RTC.set(t);
-			DEBUG_PRINTLN(RTC.get());
-		}
+#if defined(ARDUINO)
+	const bool requested = os.status.req_ntpsync;
+	os.status.req_ntpsync = 0;
+	const uint32_t utc = poll_ntp(os.iopts[IOPT_USE_NTP], requested, os.network_connected(),
+		os.status.program_busy, &os.iopts[IOPT_NTP_IP1]);
+	if (utc) {
+		setTime(utc);
+		RTC.set(utc);
 	}
-#else
-	// nothing to do here
-	// Linux will do this for you
 #endif
 }
 
