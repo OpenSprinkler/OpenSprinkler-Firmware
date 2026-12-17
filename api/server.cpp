@@ -650,7 +650,9 @@ function rst_wsp() {document.getElementById('wsp').value='$S';}</script>)"),
 void server_json_controller_main(OTF_PARAMS_DEF) {
 	BufferFiller::OptionReadScope options(bfill);
 	unsigned char bid, sid;
-	time_os_t curr_time = os.now_tz();
+	bool clock_valid;
+	time_os_t curr_time = os.now_tz(clock_valid);
+	bfill.emit_p(PSTR("\"clock_valid\":$D,"), (int)clock_valid);
 	bfill.emit_p(PSTR("\"devt\":$L,\"nbrd\":$D,\"en\":$D,\"sn1\":$D,\"sn2\":$D,\"rd\":$D,\"rdst\":$L,"
 										"\"sunrise\":$D,\"sunset\":$D,\"eip\":$L,\"lwc\":$L,\"lswc\":$L,"
 										"\"lupt\":$L,\"lrbtc\":$D,\"lrun\":[$D,$D,$L,$L],\"pq\":$D,\"pt\":$L,\"nq\":$D,\"ocs\":$D,"),
@@ -1135,6 +1137,9 @@ void server_change_options(OTF_PARAMS_DEF)
 #if defined(ARDUINO)
 		setTime(t);
 		RTC.set(t);
+#elif defined(DEMO) && defined(OS_TEST_CLOCK)
+		extern int64_t demo_clock_offset;
+		demo_clock_offset = (int64_t)strtoul(tmp_buffer, nullptr, 10) - time(nullptr);
 #endif
 	}
 	if (sensor_change) {

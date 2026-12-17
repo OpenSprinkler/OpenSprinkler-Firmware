@@ -751,7 +751,8 @@ void do_loop()
 	os.status.mas2= os.iopts[IOPT_MASTER_STATION_2];
 	os.status.mas3= os.iopts[IOPT_MASTER_STATION_3];
 	os.status.mas4= os.iopts[IOPT_MASTER_STATION_4];
-	time_os_t curr_time = os.now_tz();
+	bool clock_valid;
+	time_os_t curr_time = os.now_tz(clock_valid);
 
 	#if defined(ESP8266)
 	service_w5500_recovery();
@@ -1030,7 +1031,7 @@ void do_loop()
 		RuntimeQueueStruct *q;
 		// since the granularity of start time is minute
 		// we only need to check once every minute
-		if (curr_minute != last_minute) {
+		if (clock_valid && curr_minute != last_minute) {
 			last_minute = curr_minute;
 
 			apply_monthly_adjustment(curr_time); // check and apply monthly adjustment here, if it's selected

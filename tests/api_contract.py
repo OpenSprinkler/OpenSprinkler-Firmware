@@ -987,6 +987,39 @@ def check_cycle_runtime(server):
     print("PASS cycle/soak runtime admission integration")
 
 
+def check_clock_gate(server):
+    def wait_output(mask):
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            status = server.get_json("jc")
+            if status["sbits"][0] == mask and status["nq"] == int(bool(mask)):
+                return status
+            time.sleep(0.05)
+        raise AssertionError((mask, status["ps"], status["sbits"]))
+
+    # Same local minute on either side of the UTC cutoff. Test Demo only:
+    # /co changes a process-local offset, never the computer clock.
+    cutoff = 1767225600
+    program = [65, 127, 0, [0, -1, -1, -1], [30] + [0] * 7]
+    assert server.get_json("cp", {"pid": -1, "v": json.dumps(program, separators=(",", ":")),
+                                  "name": "Midnight"})["result"] == 1
+    assert server.get_json("co", {"ntp": 0, "tz": 52, "ttt": cutoff - 3600 + 5})["result"] == 1
+    time.sleep(1.2)
+    status = server.get_json("jc")
+    assert status["clock_valid"] == 0 and status["nq"] == 0, status["ps"]
+    assert status["devt"] // 60 == cutoff // 60
+    for command, params in [("cm", {"sid": 1, "en": 1, "t": 15}),
+                            ("cr", {"t": "[0,15,0,0,0,0,0,0]"})]:
+        assert server.get_json(command, params)["result"] == 1
+        assert wait_output(2)["clock_valid"] == 0
+        assert server.get_json("cv", {"rsn": 1})["result"] == 1
+        wait_output(0)
+    assert server.get_json("co", {"tz": 48, "ttt": cutoff + 25})["result"] == 1
+    status = wait_output(1)
+    assert status["clock_valid"] == 1 and status["ps"][0][0] == 1, status["ps"]
+    print("PASS invalid UTC blocks scheduling but allows manual and Run-Once commands")
+
+
 def check_disabled_programs(server):
     # Jump the controller clock, not the host clock. Stay away from the
     # minute boundary while installing two adjacent single-run programs.
@@ -1203,6 +1236,8 @@ def main():
         check_program_daterange_defaults(server)
     with DemoServer(binary, args.port) as server:
         check_disabled_programs(server)
+    with DemoServer(binary, args.port) as server:
+        check_clock_gate(server)
 
 
 if __name__ == "__main__":

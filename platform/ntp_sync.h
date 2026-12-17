@@ -6,6 +6,7 @@ class NtpSync {
 	bool restart = false;
 	bool waiting = false;
 	uint32_t started = 0;
+	uint32_t retry_ms = 60000;
 public:
 	enum Action { None, Start, Apply, Stop };
 	Action poll(uint32_t ms, bool enabled, bool requested, bool online, bool busy, bool received) {
@@ -19,6 +20,7 @@ public:
 			if (!online) return None;
 			restart = false;
 			configured = waiting = true;
+			retry_ms = 60000;
 			started = ms;
 			return Start;
 		}
@@ -29,8 +31,9 @@ public:
 		}
 		// Background SNTP handles periodic refresh. Bound its initial retry
 		// interval when the LAN is up but the upstream router isn't ready.
-		if (waiting && online && uint32_t(ms - started) >= 45000) {
+		if (waiting && online && uint32_t(ms - started) >= retry_ms) {
 			started = ms;
+			retry_ms = retry_ms >= 150000 ? 300000 : retry_ms * 2;
 			return Start;
 		}
 		return None;

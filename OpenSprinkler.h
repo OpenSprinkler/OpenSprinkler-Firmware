@@ -353,6 +353,7 @@ public:
 	static bool network_connected();  // check if the network is up
 	static bool load_hardware_mac(unsigned char* buffer, bool wired=false);  // read hardware mac address
 	static time_os_t now_tz();
+	static time_os_t now_tz(bool &clock_valid);
 	// -- station names and attributes
 	static void get_station_data(unsigned char sid, StationData* data); // get station data
 	static void set_station_data(unsigned char sid, StationData* data); // set station data

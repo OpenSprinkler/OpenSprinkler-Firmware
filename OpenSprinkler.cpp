@@ -371,15 +371,28 @@ static const char months_str[] PROGMEM =
 	"Dec\0";
 
 #if !defined(ARDUINO)
+#if defined(DEMO) && defined(OS_TEST_CLOCK)
+int64_t demo_clock_offset = 0;
+#endif
 static inline uint32_t now() {
 	time_t rawtime;
 	time(&rawtime);
+#if defined(DEMO) && defined(OS_TEST_CLOCK)
+	rawtime += demo_clock_offset;
+#endif
 	return (uint32_t)rawtime;
 }
 #endif
 /** Calculate local time (UTC time plus time zone offset) */
 time_os_t OpenSprinkler::now_tz() {
-	return now()+(int32_t)3600/4*(int32_t)(iopts[IOPT_TIMEZONE]-48);
+	bool valid;
+	return now_tz(valid);
+}
+
+time_os_t OpenSprinkler::now_tz(bool &clock_valid) {
+	const time_os_t utc = now();
+	clock_valid = utc >= MIN_VALID_UTC;
+	return utc+(int32_t)3600/4*(int32_t)(iopts[IOPT_TIMEZONE]-48);
 }
 
 #if defined(ARDUINO)

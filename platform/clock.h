@@ -2,6 +2,9 @@
 
 #include "types.h"
 
+// Plausibility only: a battery-backed RTC can be valid without an NTP reply.
+constexpr uint32_t MIN_VALID_UTC = 1767225600UL; // 2026-01-01 00:00 UTC
+
 // Milliseconds elapsed on a monotonic clock. This deliberately does not use
 // OTF's Linux millis(), which is based on wall-clock time.
 uint32_t monotonic_millis();

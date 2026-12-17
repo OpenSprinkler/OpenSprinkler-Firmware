@@ -2,6 +2,7 @@
 #include <NetworkClientSecure.h>
 #include <atomic>
 #include "platform/TimeLib.h"
+#include "platform/clock.h"
 #include <ctime>
 #include <mbedtls/ssl.h>
 #include "platform/wss_roots.h"
@@ -10,11 +11,10 @@ const char *cloudTrustAnchors() { return wss_roots; }
 
 // The pinned C6 SDK lacks MBEDTLS_HAVE_TIME_DATE. Add date failures to
 // the library's chain and hostname results; never clear existing flags.
-static constexpr time_t min_utc = 1767225600;
 static int check_dates(void *arg, mbedtls_x509_crt *crt, int, uint32_t *flags) {
 	const time_t utc = *static_cast<const time_t *>(arg);
 	struct tm date;
-	if (utc < min_utc || !gmtime_r(&utc, &date)) return MBEDTLS_ERR_X509_FATAL_ERROR;
+	if (utc < MIN_VALID_UTC || !gmtime_r(&utc, &date)) return MBEDTLS_ERR_X509_FATAL_ERROR;
 	mbedtls_x509_time current = {date.tm_year + 1900, date.tm_mon + 1, date.tm_mday,
 		date.tm_hour, date.tm_min, date.tm_sec};
 	if (mbedtls_x509_time_cmp(&current, &crt->valid_from) < 0) *flags |= MBEDTLS_X509_BADCERT_FUTURE;
@@ -80,12 +80,12 @@ void connect_worker(void *) {
 }
 
 bool cloudSetupReady() {
-	return job.state.load() == Idle && now() >= min_utc;
+	return job.state.load() == Idle && now() >= MIN_VALID_UTC;
 }
 
 uint32_t startCloudSocket(const char *host, uint16_t port) {
 	const time_t utc = now();
-	if (utc < min_utc || job.state.load() != Idle || strlen(host) >= sizeof(job.host)) return 0;
+	if (utc < MIN_VALID_UTC || job.state.load() != Idle || strlen(host) >= sizeof(job.host)) return 0;
 	if (!++job.id) ++job.id;
 	strcpy(job.host, host);
 	job.utc = utc;

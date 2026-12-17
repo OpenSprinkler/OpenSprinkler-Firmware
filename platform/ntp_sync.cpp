@@ -1,5 +1,6 @@
 #if defined(ARDUINO)
 #include "platform/ntp_sync.h"
+#include "platform/clock.h"
 #include <Arduino.h>
 #include <atomic>
 #include <IPAddress.h>
@@ -42,7 +43,7 @@ uint32_t poll_ntp(bool enabled, bool requested, bool online, bool busy, const ui
 		received.store(false);
 		// Read current UTC, not the timestamp of a possibly deferred callback.
 		const time_t utc = time(nullptr);
-		return utc > 1577836800 && uint64_t(utc) <= UINT32_MAX ? uint32_t(utc) : 0;
+		return utc >= MIN_VALID_UTC && uint64_t(utc) <= UINT32_MAX ? uint32_t(utc) : 0;
 	}
 	case NtpSync::None:
 		break;
