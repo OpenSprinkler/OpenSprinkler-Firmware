@@ -31,6 +31,7 @@
 #include "../services/weather.h"
 #include "../services/mqtt.h"
 #include "services/notifier.h"
+#include "platform/wss_probe.h"
 #include "../services/firmware_update.h"
 #include "../core/scheduler.h"
 #include "../core/bundle.h"
@@ -2770,6 +2771,9 @@ void server_json_debug(OTF_PARAMS_DEF) {
 	#ifdef OTF_ESP32_WSS
 	extern uint32_t wss_dns_ms, wss_tcp_setup_ms, wss_tls_ms, wss_stack_min;
 	bfill.emit_p(PSTR("\"wss_stack_min\":$L,"), wss_stack_min);
+	const auto setup = wss_setup_status();
+	bfill.emit_p(PSTR("\"wss_setup\":{\"state\":\"$S\",\"age_ms\":$L,\"ota_hold\":$D},"),
+		setup.state, setup.age_ms, (int)cloud_update_hold());
 	bfill.emit_p(PSTR("\"system_utc\":$L,\"controller_utc\":$L,"), (uint32_t)time(nullptr), (uint32_t)now());
 	bfill.emit_p(PSTR("\"wss_ms\":{\"dns\":$L,\"tcp_setup\":$L,\"tls\":$L},"),
 		wss_dns_ms, wss_tcp_setup_ms, wss_tls_ms);
@@ -3071,6 +3075,11 @@ static bool updater_body_authorized(bool multipart, size_t length) {
 	} else if ((prepare && (multipart || length > 1024)) || (!prepare && !multipart)) {
 		status = 415; message = "Unsupported updater body";
 	}
+#ifdef OTF_ESP32_WSS
+	else if (!pause_cloud_for_update()) {
+		status = 409; message = "Cloud connection is pausing; wait and retry the update";
+	}
+#endif
 	if (status) {
 		updater_send_refusal(status, message);
 		return false;

@@ -1,8 +1,10 @@
 #ifdef OTF_ESP32_WSS
 #include <NetworkClientSecure.h>
 #include <atomic>
+#include "OpenSprinkler.h"
 #include "platform/TimeLib.h"
 #include "platform/clock.h"
+#include "platform/wss_probe.h"
 #include <ctime>
 #include <mbedtls/ssl.h>
 #include "platform/wss_roots.h"
@@ -35,6 +37,9 @@ struct Setup {
 	time_t utc;
 	NetworkClientSecure *socket;
 } job;
+uint32_t update_pause_started;
+bool update_pause;
+uint32_t setup_started;
 
 class CloudTlsClient final : public NetworkClientSecure {
 	time_t utc;
@@ -91,6 +96,7 @@ uint32_t startCloudSocket(const char *host, uint16_t port) {
 	job.utc = utc;
 	job.port = port;
 	job.dns = job.tcp = job.tls = 0;
+	setup_started = millis();
 	job.state.store(Running);
 	if (xTaskCreate(connect_worker, "wss", 12288, nullptr, 1, nullptr) == pdPASS) return job.id;
 	job.state.store(Idle);
@@ -117,5 +123,30 @@ void abandonCloudSocket(uint32_t id) {
 		job.socket = nullptr;
 		job.state.store(Idle);
 	}
+}
+
+bool pause_cloud_for_update() {
+	if (otf && !otf->pauseCloud()) return false;
+	update_pause_started = millis();
+	update_pause = true;
+	return job.state.load() == Idle;
+}
+
+bool cloud_update_hold() {
+	if (update_pause && uint32_t(millis() - update_pause_started) >= 15000)
+		update_pause = false;
+	return update_pause;
+}
+
+WssSetupStatus wss_setup_status() {
+	const State state = job.state.load();
+	const char *name = "idle";
+	switch (state) {
+	case Running: name = "connecting"; break;
+	case Ready: name = "ready"; break;
+	case Abandoned: name = "abandoned"; break;
+	case Idle: break;
+	}
+	return {name, state == Idle ? 0U : uint32_t(millis() - setup_started)};
 }
 #endif

@@ -28,6 +28,7 @@
 #include "core/bundle.h"
 #include "core/program.h"
 #include "platform/clock.h"
+#include "platform/wss_probe.h"
 #include "platform/loop_stats.h"
 #include "services/weather.h"
 #include "api/server.h"
@@ -86,6 +87,10 @@ static bool otc_boot_delay_elapsed() {
 }
 
 static inline void loop_otf(bool network_available = true) {
+#ifdef OTF_ESP32_WSS
+	network_available = network_available && !cloud_update_hold() &&
+		!firmware_update.busy() && firmware_update.phase() != FirmwareUpdatePhase::Success;
+#endif
 	if (otf) otf->loop(network_available && otc_boot_delay_elapsed());
 }
 #endif
@@ -899,6 +904,10 @@ void do_loop()
 				#endif
 			} else {
 				#if defined(ESP32)
+					#ifdef OTF_ESP32_WSS
+					// Discard pending setup even when this branch skips loop_otf().
+					if (otf && otf->cloudTransportActive()) otf->pauseCloud();
+					#endif
 					static uint32_t reconnect_at = 0;
 					if ((int32_t)((uint32_t)millis() - reconnect_at) >= 0) {
 						reconnect_at = millis() + 30000UL;
