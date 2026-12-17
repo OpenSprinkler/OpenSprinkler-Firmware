@@ -11,7 +11,7 @@ import time
 from api_contract import DemoServer
 
 
-def exercise(server, duration):
+def exercise(server, duration, deadline):
     started = threading.Event()
     release = threading.Event()
 
@@ -28,6 +28,15 @@ def exercise(server, duration):
                 header = conn.recv(6, socket.MSG_WAITALL)
                 assert header[:2] == b"\x16\x03" and header[5:6] == b"\x01", "Expected TLS ClientHello"
                 started.set()
+                if deadline:
+                    begin = time.monotonic()
+                    conn.settimeout(35)
+                    while conn.recv(4096):
+                        pass
+                    elapsed = time.monotonic() - begin
+                    print(f"Silent TLS peer disconnected after {elapsed:.2f}s")
+                    assert 28 <= elapsed <= 33
+                    return
                 release.wait(duration + 5)
 
         config = {"en": 1, "host": "127.0.0.1", "port": listener.getsockname()[1],
@@ -60,6 +69,14 @@ def exercise(server, duration):
             release.set()
         task.result()
         debug = server.get_json("db")
+        assert started.is_set()
+        if deadline:
+            for _ in range(20):
+                if debug["smtp"]["failed"] and not debug["smtp"]["active"]:
+                    break
+                time.sleep(0.05)
+                debug = server.get_json("db")
+            assert debug["smtp"]["failed"] == 1 and not debug["smtp"]["active"], debug["smtp"]
         print(f"SMTP started={started.is_set()}, HTTP timeout={timed_out}, "
               f"observed on={observed_on}, elapsed={elapsed:.2f}s, peaks={debug['peak_ms']}")
         assert not timed_out, "HTTP stopped responding while SMTP was waiting"
@@ -71,7 +88,8 @@ def exercise(server, duration):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--duration", type=int, choices=(3, 15), default=3)
+    parser.add_argument("--deadline", action="store_true", help="Wait for the SMTP worker to abort a silent handshake")
     args = parser.parse_args()
     # Use only the local test build produced by make test-api.
     with DemoServer(Path("./OpenSprinkler").resolve(), 18080) as demo:
-        exercise(demo, args.duration)
+        exercise(demo, args.duration, args.deadline)

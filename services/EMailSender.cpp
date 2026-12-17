@@ -101,6 +101,13 @@ int base64_enc_length(int plainLen) {
   return (n + 2 - ((n + 2) % 3)) / 3 * 4;
 }
 
+#ifdef ESP32
+static char encoded[256];
+static void wipe_mail_bytes(char *data, size_t count) {
+	volatile char *p = data;
+	while (count--) *p++ = 0;
+}
+#endif
 const char* encode64_f(char* input, uint8_t len) {
   // encoding
 
@@ -108,7 +115,9 @@ const char* encode64_f(char* input, uint8_t len) {
 	EMAIL_DEBUG_PRINTLN(input);
 	EMAIL_DEBUG_PRINTLN(len);
 
+#ifndef ESP32
   static char encoded[256];
+#endif
 
   // Guard: refuse inputs whose encoded form (plus null terminator) wouldn't
   // fit in our static buffer. Base64 expands 3 bytes -> 4 chars, so the safe
@@ -171,6 +180,10 @@ EMailSender::EMailSender(const char* email_login, const char* email_password){
 }
 
 EMailSender::~EMailSender() {
+#ifdef ESP32
+	if (email_password) wipe_mail_bytes(email_password, strlen(email_password));
+	wipe_mail_bytes(encoded, sizeof(encoded));
+#endif
 	free(this->smtp_server);
 	free(this->email_login);
 	free(this->email_from);
@@ -243,6 +256,33 @@ EMailSender::Response EMailSender::awaitSMTPResponse(EMAIL_NETWORK_CLASS &client
 		const char* resp, const char* respDesc, uint16_t timeOut) {
 	EMailSender::Response response;
 	uint32_t ts = millis();
+#ifdef ESP32
+	uint32_t heap = ESP.getFreeHeap();
+	if (heap < heapMin) heapMin = heap;
+	_serverResponce = "";
+	for (;;) {
+		const uint32_t now = millis();
+		if (now - smtpStart >= 30000 || now - ts >= timeOut) {
+			// Optional multiline replies may end with an idle gap.
+			if (now - smtpStart >= 30000 || _serverResponce.length()) client.stop();
+			response.code = F("1");
+			response.status = false;
+			return response;
+		}
+		int c = client.read();
+		if (c == '\n') break;
+		if (c < 0 && client.connected()) {
+			delay(1);
+			continue;
+		}
+		if (c < 0 || _serverResponce.length() >= 1024 || !_serverResponce.concat((char)c)) {
+			client.stop();
+			response.status = false;
+			response.code = F("2");
+			return response;
+		}
+	}
+#else
 	while (!client.available()) {
 		if (millis() > (ts + timeOut)) {
 			response.code = F("1");
@@ -252,6 +292,7 @@ EMailSender::Response EMailSender::awaitSMTPResponse(EMAIL_NETWORK_CLASS &client
 		}
 	}
 	_serverResponce = client.readStringUntil('\n');
+#endif
 
 	EMAIL_DEBUG_PRINTLN(_serverResponce);
 	if (resp && _serverResponce.indexOf(resp) == -1){
@@ -527,6 +568,12 @@ EMailSender::Response EMailSender::send(const char* to[], byte sizeOfTo,  byte s
   EMAIL_DEBUG_PRINTLN(this->smtp_server);
   EMAIL_DEBUG_PRINTLN(this->smtp_port);
 
+#ifdef ESP32
+  smtpStart = millis();
+  heapMin = ESP.getFreeHeap();
+  client.setConnectionTimeout(5000);
+  client.setHandshakeTimeout(10);
+#endif
   if(!OS_TLS_MEASURE(SmtpConnect, client.connect(this->smtp_server, this->smtp_port))) {
 	  response.desc = F("Could not connect to mail server");
 	  response.code = F("2");
@@ -651,6 +698,9 @@ EMailSender::Response EMailSender::send(const char* to[], byte sizeOfTo,  byte s
 //		  String auth = "AUTH PLAIN "+String(encode64(logPass));
 		  EMAIL_DEBUG_PRINTLN(auth);
 		  client.println(auth);
+#ifdef ESP32
+		  wipe_mail_bytes(logPass, size);
+#endif
 		  free(logPass);
           }
 #if defined(ESP32)

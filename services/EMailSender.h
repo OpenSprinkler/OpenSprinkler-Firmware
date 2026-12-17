@@ -385,6 +385,10 @@ public:
 	EMailSender(const char* email_login, const char* email_password);
 
 	~EMailSender();
+#ifdef ESP32
+	uint32_t smtpStart = 0;
+	uint32_t heapMin = UINT32_MAX;
+#endif
 
 	// Owns five heap-allocated C-strings — non-copyable and non-movable to avoid
 	// double-free / dangling-pointer surprises.

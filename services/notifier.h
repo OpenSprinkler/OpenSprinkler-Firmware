@@ -28,6 +28,13 @@
 #include "../OpenSprinkler.h"
 #include "../types.h"
 
+#if !defined(ARDUINO) || defined(ESP32)
+struct MailStats {
+	uint32_t pending, active, sent, failed, dropped, expired, stack_min, heap_min;
+};
+MailStats mail_stats();
+#endif
+
 /** Notifier Node data structure */
 struct NotifNodeStruct {
 	uint16_t type;

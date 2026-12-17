@@ -2766,6 +2766,13 @@ void server_json_debug(OTF_PARAMS_DEF) {
 		"\"watering\":$L,\"sync\":$L,\"weather\":$L,\"notify\":$L},"),
 		stats.uptime_s, stats.loop_max_ms, stats.network_ms, stats.mqtt_ms,
 		stats.watering_ms, stats.sync_ms, stats.weather_ms, stats.notify_ms);
+	#if !defined(ARDUINO) || defined(ESP32)
+	const auto mail = mail_stats();
+	bfill.emit_p(PSTR("\"smtp\":{\"pending\":$L,\"active\":$L,\"sent\":$L,\"failed\":$L,"
+		"\"dropped\":$L,\"expired\":$L,\"stack_min\":$L,\"heap_min\":$L},"),
+		mail.pending, mail.active, mail.sent, mail.failed, mail.dropped, mail.expired,
+		mail.stack_min, mail.heap_min);
+	#endif
 	#if defined(ESP32)
 	bfill.emit_p(PSTR("\"reset_reason\":$D,\"stack_min\":$L,"),
 		(int)esp_reset_reason(), (uint32_t)uxTaskGetStackHighWaterMark(nullptr));

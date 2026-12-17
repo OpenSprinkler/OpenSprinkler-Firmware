@@ -506,10 +506,12 @@ static void format_notification(uint16_t type, uint32_t lval, float fval,
 	}
 }
 
+#if !defined(ARDUINO) || defined(ESP32)
+static std::atomic<uint32_t> heap_min{0};
+#endif
 // Sends an email using `cfg`'s credentials, with the given subject and body.
-// Platform-specific: ESP8266 uses EMailSender, others use libsmtp.
-static void send_email(const EmailConfig &cfg, const char *subject, const char *body) {
-	if (!cfg.host || !cfg.user || !cfg.pass || !cfg.recipient) return;
+static bool send_email(const EmailConfig &cfg, const char *subject, const char *body) {
+	if (!cfg.host || !cfg.user || !cfg.pass || !cfg.recipient) return false;
 
 	#if defined(ARDUINO)
 	EMailSender::EMailMessage msg;
@@ -522,7 +524,11 @@ static void send_email(const EmailConfig &cfg, const char *subject, const char *
 	if (strlen(cfg.user) == 0) {
 		emailSend.setUseAuth(false);
 	}
-	(void)emailSend.send(cfg.recipient, msg);
+	const bool ok = emailSend.send(cfg.recipient, msg).status;
+	#ifdef ESP32
+	if (!heap_min.load() || emailSend.heapMin < heap_min.load()) heap_min.store(emailSend.heapMin);
+	#endif
+	return ok;
 	#else
 	enum smtp_connection_security security_flag;
 	if (cfg.port == 25) {
@@ -549,6 +555,7 @@ static void send_email(const EmailConfig &cfg, const char *subject, const char *
 	if (rc != SMTP_STATUS_OK) {
 		DEBUG_PRINTF("SMTP: Error %s\n", smtp_status_code_errstr(rc));
 	}
+	return rc == SMTP_STATUS_OK;
 #endif
 }
 
@@ -562,22 +569,38 @@ struct EmailJob {
 	uint32_t created;
 	char *text;
 
-	~EmailJob() { delete[] text; }
+	~EmailJob() {
+		if (text) {
+			volatile char *p = text;
+			const char *end = body + strlen(body) + 1;
+			while (p < end) *p++ = 0;
+		}
+		delete[] text;
+	}
 };
 
 constexpr unsigned mail_capacity = 8;
 EmailJob *pending_mail[mail_capacity];
 unsigned mail_count = 0;
 std::atomic<bool> sending{false};
+std::atomic<uint32_t> sent{0}, failed{0}, stack_min{0};
+uint32_t dropped = 0, expired = 0;
 
 void queue_mail(const EmailConfig& cfg, const char *subject, const char *body) {
-	if (mail_count == mail_capacity || !cfg.host || !cfg.user || !cfg.pass || !cfg.recipient) return;
+	if (mail_count == mail_capacity || !cfg.host || !cfg.user || !cfg.pass || !cfg.recipient) {
+		++dropped;
+		return;
+	}
 	const size_t bytes = strlen(cfg.host) + strlen(cfg.user) + strlen(cfg.pass) +
 		strlen(cfg.recipient) + strlen(subject) + strlen(body) + 6;
 	auto *job = new (std::nothrow) EmailJob{};
-	if (!job) return;
+	if (!job) {
+		++dropped;
+		return;
+	}
 	char *cursor = job->text = new (std::nothrow) char[bytes];
 	if (!cursor) {
+		++dropped;
 		delete job;
 		return;
 	}
@@ -605,7 +628,12 @@ void *deliver_mail(void *data) {
 	pthread_sigmask(SIG_BLOCK, &mask, nullptr);
 #endif
 	auto *job = static_cast<EmailJob *>(data);
-	send_email(job->config, job->subject, job->body);
+	if (send_email(job->config, job->subject, job->body)) ++sent;
+	else ++failed;
+#if defined(ESP32)
+	const uint32_t remaining = uxTaskGetStackHighWaterMark(nullptr);
+	if (!stack_min.load() || remaining < stack_min.load()) stack_min.store(remaining);
+#endif
 	delete job;
 	sending.store(false);
 #if defined(ESP32)
@@ -632,11 +660,18 @@ void start_mail() {
 			}
 #endif
 			sending.store(false);
+			++dropped;
+		} else {
+			++expired;
 		}
 		// An expired message or failed task creation must never block watering.
 		delete job;
 	}
 }
+}
+MailStats mail_stats() {
+	return {mail_count, sending.load(), sent.load(), failed.load(), dropped, expired,
+		stack_min.load(), heap_min.load()};
 }
 #endif
 
@@ -686,6 +721,7 @@ bool NotifQueue::add(uint16_t t, uint32_t l, float f, uint8_t b, float f2, const
 
 void NotifQueue::clear_pending_mail() {
 	#if !defined(ARDUINO) || defined(ESP32)
+	dropped += mail_count;
 	while (mail_count) delete pending_mail[--mail_count];
 	#endif
 }

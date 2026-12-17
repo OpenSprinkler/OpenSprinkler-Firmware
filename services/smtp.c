@@ -64,6 +64,9 @@
 #define SMTP_INTERNAL_DEFINE
 
 #include "smtp.h"
+#ifdef __linux__
+#include <poll.h>
+#endif
 
 /*
  * The SMTP_TEST converts some library routines into special test seams which
@@ -241,7 +244,36 @@ struct smtp{
    */
   BIO *tls_bio;
 #endif /* SMTP_OPENSSL */
+#ifdef __linux__
+  int64_t deadline_ms;
+#endif
 };
+
+#ifdef __linux__
+static int64_t smtp_now_ms(void){
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* All addresses, TLS records and replies share one budget, even if a peer
+ * keeps trickling bytes just before individual read timeouts. */
+static int smtp_wait(struct smtp *smtp, short events){
+  struct pollfd fd = {smtp->sock, events, 0};
+  int64_t left = smtp->deadline_ms - smtp_now_ms();
+  return left > 0 && poll(&fd, 1, (int)left) > 0 && (fd.revents & events);
+}
+
+#ifdef SMTP_OPENSSL
+static int smtp_retry_tls(struct smtp *smtp, int result){
+  switch(SSL_get_error(smtp->tls, result)){
+    case SSL_ERROR_WANT_READ: return smtp_wait(smtp, POLLIN);
+    case SSL_ERROR_WANT_WRITE: return smtp_wait(smtp, POLLOUT);
+    default: return 0;
+  }
+}
+#endif
+#endif
 
 /**
  * Check if adding a size_t value will cause a wrap.
@@ -355,6 +387,12 @@ smtp_si_mul_size_t(const size_t a,
  */
 static enum smtp_status_code
 smtp_str_getdelimfd_read_timeout(struct smtp *const smtp){
+#ifdef __linux__
+  if(smtp_now_ms() < smtp->deadline_ms && (smtp->tls_on || smtp_wait(smtp, POLLIN))){
+    return SMTP_STATUS_OK;
+  }
+  return smtp_status_code_set(smtp, SMTP_STATUS_RECV);
+#else
   fd_set readfds;
   struct timeval timeout;
   int sel_rc;
@@ -368,6 +406,7 @@ smtp_str_getdelimfd_read_timeout(struct smtp *const smtp){
     return smtp_status_code_set(smtp, SMTP_STATUS_RECV);
   }
   return SMTP_STATUS_OK;
+#endif
 }
 
 /**
@@ -404,8 +443,13 @@ smtp_str_getdelimfd_read(struct str_getdelimfd *const gdfd,
        * Count will never have a value greater than SMTP_GETDELIM_READ_SZ,
        * so we can safely convert this to an int.
        */
+      ERR_clear_error();
       bytes_read = SSL_read(smtp->tls, buf, (int)count);
+#ifdef __linux__
+    } while(bytes_read <= 0 && smtp_retry_tls(smtp, (int)bytes_read));
+#else
     } while(bytes_read <= 0 && BIO_should_retry(smtp->tls_bio));
+#endif
 #endif /* SMTP_OPENSSL */
   }
   else{
@@ -1618,6 +1662,11 @@ smtp_write(struct smtp *const smtp,
   bytes_to_send = len;
   buf_offset = buf;
   while(bytes_to_send){
+#ifdef __linux__
+    if(smtp_now_ms() >= smtp->deadline_ms){
+      return smtp_status_code_set(smtp, SMTP_STATUS_SEND);
+    }
+#endif
     if(bytes_to_send > INT_MAX){
       return smtp_status_code_set(smtp, SMTP_STATUS_SEND);
     }
@@ -1626,7 +1675,11 @@ smtp_write(struct smtp *const smtp,
 #ifdef SMTP_OPENSSL
       /* bytes_to_send <= INT_MAX */
       ssl_bytes_to_send = (int)bytes_to_send;
+      ERR_clear_error();
       bytes_sent = SSL_write(smtp->tls, buf_offset, ssl_bytes_to_send);
+#ifdef __linux__
+      if(bytes_sent <= 0 && smtp_retry_tls(smtp, (int)bytes_sent)) continue;
+#endif
       if(bytes_sent <= 0){
         return smtp_status_code_set(smtp, SMTP_STATUS_SEND);
       }
@@ -1638,7 +1691,10 @@ smtp_write(struct smtp *const smtp,
     }
     else{
       bytes_sent = send(smtp->sock, buf_offset, bytes_to_send, 0);
-      if(bytes_sent < 0){
+#ifdef __linux__
+      if(bytes_sent < 0 && errno == EAGAIN && smtp_wait(smtp, POLLOUT)) continue;
+#endif
+      if(bytes_sent <= 0){
         return smtp_status_code_set(smtp, SMTP_STATUS_SEND);
       }
     }
@@ -1735,12 +1791,23 @@ smtp_connect(struct smtp *const smtp,
   }
 
   for(res = res0; res; res = res->ai_next){
+#ifdef __linux__
+    if(smtp_now_ms() >= smtp->deadline_ms) break;
+    smtp->sock = socket(res->ai_family, res->ai_socktype | SOCK_NONBLOCK, res->ai_protocol);
+#else
     smtp->sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+#endif
     if(smtp->sock < 0){
       continue;
     }
 
     if(connect(smtp->sock, res->ai_addr, res->ai_addrlen) < 0){
+#ifdef __linux__
+      int error = 0;
+      socklen_t length = sizeof(error);
+      if(errno == EINPROGRESS && smtp_wait(smtp, POLLOUT) &&
+         getsockopt(smtp->sock, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && !error) break;
+#endif
 #ifdef SMTP_IS_WINDOWS
       closesocket(smtp->sock);
 #else /* POSIX */
@@ -1829,7 +1896,16 @@ smtp_tls_init(struct smtp *const smtp,
 
   SSL_set_bio(smtp->tls, smtp->tls_bio, smtp->tls_bio);
   SSL_set_connect_state(smtp->tls);
-  if(SSL_connect(smtp->tls) != 1){
+  int connected;
+  do {
+    ERR_clear_error();
+    connected = SSL_connect(smtp->tls);
+#ifdef __linux__
+  } while(connected != 1 && smtp_retry_tls(smtp, connected));
+#else
+  } while(0);
+#endif
+  if(connected != 1){
     SSL_CTX_free(smtp->tls_ctx);
     SSL_free(smtp->tls);
     return -1;
@@ -3009,6 +3085,9 @@ smtp_open(const char *const server,
   snew->gdfd.getdelimfd_read = smtp_str_getdelimfd_read;
   snew->gdfd.user_data       = snew;
   snew->cafile               = cafile;
+#ifdef __linux__
+  snew->deadline_ms = smtp_now_ms() + 30000;
+#endif
 
 #ifndef SMTP_IS_WINDOWS
   signal(SIGPIPE, SIG_IGN);
