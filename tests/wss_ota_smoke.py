@@ -36,7 +36,9 @@ def main():
 
     initial = debug()
     assert not initial["wss_setup"]["ota_hold"], "Existing OTA hold"
-    assert not any(controller()["sbits"]) and controller()["otcs"] == 3
+    status = controller()
+    assert status["otcwss"] == 1, "Effective WSS must be enabled"
+    assert not any(status["sbits"]) and status["otcs"] == 3
 
     status, _ = request(updater + "/update/prepare?pw=wrong", b"{}")
     assert status == 401
@@ -55,6 +57,7 @@ def main():
         current = debug()
         assert current["uptime_s"] >= initial["uptime_s"]
         if not current["wss_setup"]["ota_hold"] and controller()["otcs"] == 3:
+            assert controller()["otcwss"] == 1, "Recovered using a different transport"
             print("PASS WSS reconnects after the OTA hold expires")
             return
         time.sleep(0.5)

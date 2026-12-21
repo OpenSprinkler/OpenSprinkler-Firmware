@@ -468,6 +468,9 @@ void server_json_options_main() {
 	unsigned char oid;
 	bool emitted = false;
 	for(oid=0;oid<NUM_IOPTS;oid++) {
+		#ifndef OTF_ESP32_WSS
+		if (oid == IOPT_OTC_WSS) continue;
+		#endif
 		#if !defined(ARDUINO) // do not send the following parameters for non-Arduino platforms
 		if (oid==IOPT_USE_NTP			|| oid==IOPT_USE_DHCP		 ||
 				(oid>=IOPT_STATIC_IP1	&& oid<=IOPT_STATIC_IP4) ||
@@ -694,6 +697,9 @@ void server_json_controller_main(OTF_PARAMS_DEF) {
 #endif
 
 	bfill.emit_p(PSTR("\"otc\":{$O},\"otcs\":$D,"), SOPT_OTC_OPTS, otf->getCloudStatus());
+	#ifdef OTF_ESP32_WSS
+	bfill.emit_p(PSTR("\"otcwss\":$D,"), (int)os.otc.secure);
+	#endif
 
 	unsigned char mac[6] = {0};
 #if defined(ARDUINO)
@@ -991,6 +997,9 @@ void server_change_options(OTF_PARAMS_DEF)
 	unsigned char prev_value;
 	unsigned char max_value;
 	for (unsigned char oid=0; oid<NUM_IOPTS; oid++) {
+		#ifndef OTF_ESP32_WSS
+		if (oid == IOPT_OTC_WSS) continue;
+		#endif
 
 		uint8_t flags = iopt_get_flags(oid);
 		// skip options that cannot be set through /co command

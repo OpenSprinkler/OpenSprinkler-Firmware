@@ -352,6 +352,7 @@ enum {
 	IOPT_SENSOR4_OPTION,
 	IOPT_SENSOR4_ON_DELAY,
 	IOPT_SENSOR4_OFF_DELAY,
+	IOPT_OTC_WSS,
 	NUM_IOPTS // total number of integer options
 };
 

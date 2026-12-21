@@ -45,6 +45,7 @@
 #include "storage/sprinkler_log.h"
 #include "external/ArduinoJson.hpp"
 #include "platform/clock.h"
+#include "platform/otc_transport.h"
 
 #if defined(ESP32)
 #include "platform/update_server.h"
@@ -302,6 +303,7 @@ const IOptDef iopt_defs[NUM_IOPTS] PROGMEM = {
 	/* IOPT_SENSOR4_OPTION     */ {"sn4o",  1,                1,                                 0,                      "Normally open?  "},
 	/* IOPT_SENSOR4_ON_DELAY   */ {"sn4on", 255,              0,                                 0,                      "Sn4 on adjust:  "},
 	/* IOPT_SENSOR4_OFF_DELAY  */ {"sn4of", 255,              0,                                 0,                      "Sn4 off adjust: "},
+	/* IOPT_OTC_WSS            */ {"wss",   1,                otc_wss_default(false, false),      0,                      "Secure OTC?     "},
 };
 
 static_assert(sizeof(iopt_defs)/sizeof(iopt_defs[0]) == NUM_IOPTS,
@@ -448,10 +450,14 @@ unsigned char OpenSprinkler::start_network() {
 		useEth = false;
 	}
 
+	otc.secure = false;
 	if((useEth || get_wifi_mode()==OS_WIFI_MODE_STA) && otc.en>0 && otc.token.length()>=DEFAULT_OTC_TOKEN_LENGTH) {
 		#ifdef OTF_ESP32_WSS
-		if (otc.server == DEFAULT_OTC_SERVER_DEV && otc.port == DEFAULT_OTC_PORT_DEV) {
-			otf = new OTF::OpenThingsFramework(httpport, "ws.openthings.io", 443, otc.token, true, ether_buffer, ETHER_BUFFER_SIZE);
+		if (iopts[IOPT_OTC_WSS]) {
+			otc.secure = true;
+			const auto endpoint = otc_endpoint(otc.server.c_str(), otc.port, true);
+			otf = new OTF::OpenThingsFramework(httpport, endpoint.host,
+				endpoint.port, otc.token, true, ether_buffer, ETHER_BUFFER_SIZE);
 		} else
 		#endif
 		otf = new OTF::OpenThingsFramework(httpport, otc.server, otc.port, otc.token, false, ether_buffer, ETHER_BUFFER_SIZE);
@@ -2203,6 +2209,9 @@ void OpenSprinkler::factory_reset() {
 
 	// 1. populate iopts[] with factory defaults from iopt_defs[], then persist
 	load_iopt_defaults();
+#ifdef OTF_ESP32_WSS
+	iopts[IOPT_OTC_WSS] = otc_wss_default(true, true);
+#endif
 	iopts_save();
 	// reset string options by first wiping the file clean then write default values
 	memset(tmp_buffer, 0, MAX_SOPTS_SIZE);
@@ -3323,6 +3332,9 @@ void OpenSprinkler::ui_set_options(int oid)
 				if (i==IOPT_LATCH_ON_VOLTAGE && hw_type!=HW_TYPE_LATCH) i+= 2; // skip latch voltage defs for non-latch controllers
 				if (i==IOPT_TARGET_PD_VOLTAGE && !HAS_TARGET_PD_VOLTAGE(hw_rev, hw_type)) i++;
 				else if (lcd.type()==LCD_I2C && i==IOPT_LCD_CONTRAST) i+=3;
+				#ifndef OTF_ESP32_WSS
+				if (i == IOPT_OTC_WSS) i = 0;
+				#endif
 				// string options are not editable
 			}
 			break;

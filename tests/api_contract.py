@@ -195,6 +195,7 @@ def check_options(data):
         ],
     )
     assert isinstance(data["ms"], list) and len(data["ms"]) == 12
+    assert "wss" not in data, "Demo must not advertise unsupported secure cloud"
 
 
 def check_controller(data):

@@ -236,6 +236,7 @@ struct ConStatus {
 /** OTF configuration */
 struct OTCConfig {
 	unsigned char en;
+	bool secure = false; // Effective transport selected at boot, not saved preference.
 	String token;
 	String server;
 	uint32_t port;
