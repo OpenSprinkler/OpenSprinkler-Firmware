@@ -2366,33 +2366,27 @@ void OpenSprinkler::options_setup() {
 	switch(button & BUTTON_MASK) {
 
 	case BUTTON_1:
-		// if BUTTON_1 is pressed during startup, go to 'reset all options'
+#ifdef OS_FIRST_USE_PASSWORD
+		if (ui_confirm(PSTR("Reset password?"), 10000)) {
+			if (ownership::reset_password()) reboot_dev(REBOOT_CAUSE_BUTTON);
+			else {
+				lcd_print_line_clear_pgm(PSTR("Reset failed"), 0);
+				delay(DISPLAY_MSG_MS);
+			}
+			break;
+		}
+		// Do not carry the password prompt's cancel or a held startup button
+		// into the factory-reset menu, where B1 increments the value.
+		while (button_read(BUTTON_WAIT_NONE) & BUTTON_MASK) delay(10);
+		iopts[IOPT_RESET] = 0;
+		lcd_print_option(IOPT_RESET);
+#endif
+		// Factory reset is the final, destructive choice.
 		ui_set_options(IOPT_RESET);
 		if (iopts[IOPT_RESET]) {
 			pre_factory_reset();
 			reboot_dev(REBOOT_CAUSE_RESET);
 		}
-#ifdef OS_FIRST_USE_PASSWORD
-		else {
-			// B1 is a separate confirmation after leaving the factory-reset menu.
-			lcd_print_line_clear_pgm(PSTR("Reset password?"), 0);
-			lcd_print_line_clear_pgm(PSTR("B1:Yes B3:No"), 1);
-			const uint32_t started = millis();
-			while (uint32_t(millis() - started) < 10000) {
-				button = button_read(BUTTON_WAIT_NONE);
-				if (!(button & BUTTON_FLAG_DOWN)) continue;
-				if ((button & BUTTON_MASK) == BUTTON_1) {
-					if (ownership::reset_password()) reboot_dev(REBOOT_CAUSE_BUTTON);
-					else {
-						lcd_print_line_clear_pgm(PSTR("Reset failed"), 0);
-						delay(DISPLAY_MSG_MS);
-					}
-					break;
-				}
-				if ((button & BUTTON_MASK) == BUTTON_3) break;
-			}
-		}
-#endif
 		break;
 
 	case BUTTON_2:
@@ -3312,6 +3306,19 @@ unsigned char OpenSprinkler::button_read(unsigned char waitmode)
 	old = curr;
 
 	return ret;
+}
+
+bool OpenSprinkler::ui_confirm(PGM_P str, uint32_t timeout_ms) {
+	lcd_print_line_clear_pgm(str, 0);
+	lcd_print_line_clear_pgm(PSTR("(B1:No, B3:Yes)"), 1);
+	const uint32_t start = millis();
+	do {
+		const unsigned char button = button_read(BUTTON_WAIT_NONE);
+		if ((button & BUTTON_MASK) == BUTTON_3 && (button & BUTTON_FLAG_DOWN)) return true;
+		if ((button & BUTTON_MASK) == BUTTON_1 && (button & BUTTON_FLAG_DOWN)) return false;
+		delay(10);
+	} while (uint32_t(millis() - start) < timeout_ms);
+	return false;
 }
 
 #if defined(ARDUINO)

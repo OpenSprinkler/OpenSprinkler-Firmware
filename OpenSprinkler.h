@@ -472,6 +472,7 @@ public:
 																					// check defines.h for details
 
 	// -- UI functions --
+	static bool ui_confirm(PGM_P str, uint32_t timeout_ms = 2500);
 	static void ui_set_options(int oid);		// ui for setting options (oid-> starting option index)
 #endif
 

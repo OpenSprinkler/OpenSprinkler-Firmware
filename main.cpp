@@ -193,20 +193,6 @@ static char ui_anim_chars[3] = {'.', 'o', 'O'};
 static unsigned char ui_state = UI_STATE_DEFAULT;
 static unsigned char ui_state_runprog = 0;
 
-bool ui_confirm(PGM_P str) {
-	os.lcd_print_line_clear_pgm(str, 0);
-	os.lcd_print_line_clear_pgm(PSTR("(B1:No, B3:Yes)"), 1);
-	unsigned char button;
-	uint32_t start = millis();
-	do {
-		button = os.button_read(BUTTON_WAIT_NONE);
-		if((button&BUTTON_MASK)==BUTTON_3 && (button&BUTTON_FLAG_DOWN)) return true;
-		if((button&BUTTON_MASK)==BUTTON_1 && (button&BUTTON_FLAG_DOWN)) return false;
-		delay(10);
-	} while(millis() - start < 2500);
-	return false;
-}
-
 void ui_state_machine() {
 	// to avoid ui_state_machine taking too much computation time
 	// we run it only every UI_STATE_MACHINE_INTERVAL ms
@@ -245,7 +231,7 @@ void ui_state_machine() {
 		case BUTTON_1:
 			if (button & BUTTON_FLAG_HOLD) {  // holding B1
 				if (digitalReadExt(PIN_BUTTON_3)==0) { // if B3 is pressed while holding B1, run a short test (internal test)
-					if(!ui_confirm(PSTR("Start 2s test?"))) {ui_state = UI_STATE_DEFAULT; break;}
+					if(!os.ui_confirm(PSTR("Start 2s test?"))) {ui_state = UI_STATE_DEFAULT; break;}
 					manual_start_program(255, 0, QUEUE_OPTION_REPLACE);
 				} else if (digitalReadExt(PIN_BUTTON_2)==0) { // if B2 is pressed while holding B1, display gateway IP
 					os.lcd.setAutoDisplay(false);
@@ -267,7 +253,7 @@ void ui_state_machine() {
 					os.lcd.display();
 					os.lcd.setAutoDisplay(true);
 				} else {  // if no other button is clicked, stop all zones
-					if(!ui_confirm(PSTR("Stop all zones?"))) {ui_state = UI_STATE_DEFAULT; break;}
+					if(!os.ui_confirm(PSTR("Stop all zones?"))) {ui_state = UI_STATE_DEFAULT; break;}
 					reset_all_stations();
 				}
 			} else {  // clicking B1: display device IP and port
@@ -326,7 +312,7 @@ void ui_state_machine() {
 					os.lcd_print_pgm(PSTR("(lswc)"));
 					ui_state = UI_STATE_DISP_IP;
 				} else {  // if no other button is clicked, reboot
-					if(!ui_confirm(PSTR("Reboot device?"))) {ui_state = UI_STATE_DEFAULT; break;}
+					if(!os.ui_confirm(PSTR("Reboot device?"))) {ui_state = UI_STATE_DEFAULT; break;}
 					os.reboot_dev(REBOOT_CAUSE_BUTTON);
 				}
 			} else {  // clicking B2: display MAC
@@ -347,7 +333,7 @@ void ui_state_machine() {
 					ui_state = UI_STATE_DISP_IP;
 				} else if(digitalReadExt(PIN_BUTTON_2)==0) {  // if B2 is pressed while holding B3, reset to AP and reboot
 					#if defined(ARDUINO)
-					if(!ui_confirm(PSTR("Reset to AP?"))) {ui_state = UI_STATE_DEFAULT; break;}
+					if(!os.ui_confirm(PSTR("Reset to AP?"))) {ui_state = UI_STATE_DEFAULT; break;}
 					os.reset_to_ap();
 					#endif
 				} else {  // if no other button is clicked, go to Run Program main menu

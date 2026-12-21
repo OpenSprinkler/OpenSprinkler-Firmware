@@ -469,8 +469,20 @@ def check_ownership(binary, port):
                 assert server.get_json("jo", {"pw": password}) == {"fwv": version}
             assert server.get_json("co", {"ipas": 1})["result"] == 2
             assert server.get_json("db")["result"] == 2
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/jo") as response:
-                assert json.load(response) == {"fwv": version, "post": 1, "password_required": 1}
+            # App discovery must distinguish first-use from a bad password
+            # without changing the legacy /jc unauthorized response.
+            required = {"fwv": version, "post": 1, "password_required": 1}
+            for endpoint in ("jo", "ja", "jc"):
+                url = f"http://127.0.0.1:{port}/{endpoint}"
+                denied = {"result": 2, "item": ""} if endpoint == "jc" else {"fwv": version}
+                with urllib.request.urlopen(url) as response:
+                    assert json.load(response) == (denied if endpoint == "jc" else required)
+                for password in ("", PASSWORD_HASH, marker):
+                    params = urllib.parse.urlencode({"pw": password})
+                    with urllib.request.urlopen(url + "?" + params) as response:
+                        assert json.load(response) == denied
+                    with urllib.request.urlopen(url, data=params.encode()) as response:
+                        assert json.load(response) == denied
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as response:
                 page = gzip.decompress(response.read())
                 assert b"Set your OpenSprinkler password" in page
