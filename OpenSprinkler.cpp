@@ -305,6 +305,9 @@ const IOptDef iopt_defs[NUM_IOPTS] PROGMEM = {
 	/* IOPT_SENSOR4_ON_DELAY   */ {"sn4on", 255,              0,                                 0,                      "Sn4 on adjust:  "},
 	/* IOPT_SENSOR4_OFF_DELAY  */ {"sn4of", 255,              0,                                 0,                      "Sn4 off adjust: "},
 	/* IOPT_OTC_WSS            */ {"wss",   1,                otc_wss_default(false, false),      0,                      "Secure OTC?     "},
+#ifdef OS_WIFI_AP_SELECTION
+	/* IOPT_WIFI_AP_SELECTION  */ {"apsel", 1,                1,                                 0,                      "WiFi AP select: "},
+#endif
 };
 
 static_assert(sizeof(iopt_defs)/sizeof(iopt_defs[0]) == NUM_IOPTS,
@@ -3158,6 +3161,11 @@ void OpenSprinkler::lcd_print_option(int i) {
 	lcd.setCursor(0, 1);
 	int tz;
 	switch(i) {
+#ifdef OS_WIFI_AP_SELECTION
+	case IOPT_WIFI_AP_SELECTION:
+		lcd_print_pgm(iopts[i] ? PSTR("Automatic") : PSTR("Off"));
+		break;
+#endif
 	case IOPT_HW_VERSION:
 		lcd.print("v");
 	case IOPT_FW_VERSION:
@@ -3399,7 +3407,11 @@ void OpenSprinkler::ui_set_options(int oid)
 				if (i==IOPT_TARGET_PD_VOLTAGE && !HAS_TARGET_PD_VOLTAGE(hw_rev, hw_type)) i++;
 				else if (lcd.type()==LCD_I2C && i==IOPT_LCD_CONTRAST) i+=3;
 				#ifndef OTF_ESP32_WSS
+#ifdef OS_WIFI_AP_SELECTION
+				if (i == IOPT_OTC_WSS) i = IOPT_WIFI_AP_SELECTION;
+#else
 				if (i == IOPT_OTC_WSS) i = 0;
+#endif
 				#endif
 				// string options are not editable
 			}

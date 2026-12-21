@@ -353,6 +353,9 @@ enum {
 	IOPT_SENSOR4_ON_DELAY,
 	IOPT_SENSOR4_OFF_DELAY,
 	IOPT_OTC_WSS,
+#ifdef OS_WIFI_AP_SELECTION
+	IOPT_WIFI_AP_SELECTION,
+#endif
 	NUM_IOPTS // total number of integer options
 };
 

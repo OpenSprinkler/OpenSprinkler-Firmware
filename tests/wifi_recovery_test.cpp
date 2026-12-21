@@ -1,4 +1,5 @@
 #include "services/wifi_recovery.h"
+#include "services/wifi_ap_selection.h"
 
 #include <cassert>
 #include <cstdio>
@@ -114,10 +115,67 @@ static void check_long_outages() {
 	printf("Simulated worst router-return delay: %u ms\n", worst);
 }
 
+static void check_selection() {
+	using Selection = Recovery::Selection;
+	Recovery r;
+	r.start(0, false);
+	auto scan_step = [&](uint32_t now, bool online = false, bool failed = false) {
+		return r.step(now, online, online, failed, false, Selection::Scan);
+	};
+	assert(scan_step(100) == Action::Scan);
+	assert(r.attempts() == 0 && scan_step(5000) == Action::None);
+	r.scan_finished(6000, true);
+	assert(scan_step(6000) == Action::ConnectSelected);
+	assert(scan_step(15999, false, true) == Action::None);
+	assert(scan_step(16000, false, true) == Action::Cancel);
+	assert(scan_step(21000) == Action::ConnectPlain); // Failover before another scan.
+	assert(scan_step(31000, false, true) == Action::Cancel);
+	assert(scan_step(36000) == Action::Scan);
+	r.scan_finished(37000, false); // Hidden, empty or failed scan.
+	assert(scan_step(37000) == Action::ConnectPlain);
+	assert(scan_step(38000, true) == Action::None);
+	assert(scan_step(100000, true) == Action::None); // Never roam a working connection.
+	assert(r.attempts() == 3);
+
+	r.start(0, false);
+	auto native = [&](uint32_t now, bool online = false, bool failed = false) {
+		return r.step(now, online, online, failed, false, Selection::Native);
+	};
+	assert(native(100) == Action::ConnectRanked);
+	assert(native(10100, false, true) == Action::Cancel);
+	assert(native(15100) == Action::ConnectPlain);
+	assert(native(16100, true) == Action::None);
+	assert(native(46100, true) == Action::None);
+	assert(native(46101) == Action::Cancel);
+	assert(native(51101) == Action::ConnectRanked);
+
+	wifi_recovery::CandidateSelector selector;
+	const uint8_t a[6] = {2,1,2,3,4,5}, b[6] = {4,1,2,3,4,5}, invalid[6] = {};
+	const uint32_t now = UINT32_MAX - 500;
+	selector.begin();
+	selector.offer(now, invalid, 1, -10);
+	selector.offer(now, a, 6, -72);
+	selector.offer(now, b, 11, -45);
+	assert(selector.best().matches(b) && selector.best().channel == 11);
+	selector.failed(now, selector.best());
+	selector.begin();
+	selector.offer(now + 1000, b, 11, -45);
+	selector.offer(now + 1000, a, 6, -72);
+	assert(selector.best().matches(a));
+	selector.begin();
+	selector.offer(now + 1800000, b, 11, -45);
+	assert(selector.best().matches(b)); // Failure cooldown expires over rollover.
+	uint8_t ssid[32] = {'s','a','v','e','d'};
+	assert(wifi_recovery::matching_ssid("saved", ssid, sizeof(ssid)));
+	assert(!wifi_recovery::matching_ssid("save", ssid, sizeof(ssid)));
+	assert(!wifi_recovery::matching_ssid("other", ssid, sizeof(ssid)));
+}
+
 int main() {
 	check_hint_and_deadlines();
 	check_backoff_and_flapping();
 	check_cancel_hold_and_rollover();
 	check_long_outages();
+	check_selection();
 	puts("WiFi recovery deadlines, backoff, fallback, hold, stale links and rollover PASS");
 }

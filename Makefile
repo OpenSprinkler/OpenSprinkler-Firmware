@@ -59,6 +59,10 @@ test-updater-security:
 test-updater-page:
 	node tests/updater_upload_test.cjs
 
+.PHONY: test-ap-selection-page
+test-ap-selection-page:
+	node tests/ap_selection_page_test.cjs
+
 .PHONY: test-api test-loop-stats test-client-id
 test-client-id:
 	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \
@@ -101,6 +105,12 @@ test-first-use-factory:
 	$(MAKE) clean
 	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DOS_TEST_AUTH -DOS_FIRST_USE_PASSWORD"
 	python3 tests/first_use_factory.py --port $(TEST_HTTP_PORT)
+
+.PHONY: test-first-use-ap-selection
+test-first-use-ap-selection:
+	$(MAKE) clean
+	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DOS_TEST_AUTH -DOS_FIRST_USE_PASSWORD -DOS_WIFI_AP_SELECTION"
+	python3 tests/first_use_factory.py --port $(TEST_HTTP_PORT) --check-ap-selection
 
 .PHONY: test-cycle-soak test-runtime-queue test-station-extra
 .PHONY: test-cycle-scheduler

@@ -89,25 +89,6 @@
             cursor: not-allowed;
         }
 
-        .ap-actions {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 12px;
-        }
-
-        .ap-actions button {
-            width: auto;
-            flex: 1;
-            padding: 10px;
-            color: var(--accent);
-            background: transparent;
-            border: 1px solid var(--accent);
-        }
-
-        #bssid {
-            margin-bottom: 8px;
-        }
-
         /* --- Responsive Table Container --- */
         .table-container {
             overflow-x: auto; /* Makes the container scrollable horizontally */
@@ -161,14 +142,12 @@
                 <thead>
                     <tr>
                         <th>Detected SSID</th>
-                        <th>BSSID</th>
                         <th>Signal</th>
-                        <th>Ch.</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr>
-                        <td colspan="4">(Scanning...)</td>
+                        <td colspan="2">(Scanning...)</td>
                     </tr>
                 </tbody>
             </table>
@@ -182,20 +161,11 @@
         </div>
         <div class="form-group">
             <label for="ssid">SSID</label>
-            <input type='text' id='ssid' oninput='selectedSsid=-1;clearAccessPoint()'>
+            <input type='text' id='ssid'>
         </div>
         <div class="form-group">
             <label for="pass">Password</label>
             <input type='password' id='pass'>
-        </div>
-        <div class="form-group">
-            <label>Use selected BSSID and Channel (optional)</label>
-            <div class="ap-actions">
-                <button type='button' onclick='useSelectedAccessPoint()'>Copy from selected network</button>
-                <button type='button' onclick='clearAccessPoint()'>Clear</button>
-            </div>
-            <input type='text' id='bssid' placeholder='BSSID' aria-label='BSSID'>
-            <input type='text' id='channel' placeholder='Channel' aria-label='Channel'>
         </div>
     </div>
 
@@ -205,17 +175,19 @@
 
 <script>
 function id(s) {return document.getElementById(s);}
-function clearAccessPoint() {id('bssid').value='';id('channel').value='';}
-function sel(i) {selectedSsid=i;id('ssid').value=ssids[i][0];clearAccessPoint();}
-function useSelectedAccessPoint() {
-  if(selectedSsid<0) {alert('Select a detected network first.');return;}
-  id('bssid').value=ssids[selectedSsid][1];id('channel').value=ssids[selectedSsid][3];
+function sel(i) {id('ssid').value=ssids[i][0];}
+function uniqueNetworks(scanned) {
+  var seen=new Set();
+  return scanned.slice().sort((a,b)=>b[2]-a[2]).filter(row=>{
+    if(!row[0]||seen.has(row[0])) return false;
+    seen.add(row[0]);return true;
+  });
 }
 function setConfigDisabled(disabled) {
   var controls=document.querySelectorAll('#div_input input,#div_input button');
   for(var i=0;i<controls.length;i++) controls[i].disabled=disabled;
 }
-var tci, ssids, selectedSsid=-1, protectedAP=false;
+var tci, ssids, protectedAP=false;
 function tryConnect() {
   var xhr=new XMLHttpRequest();
   xhr.onreadystatechange=function() {
@@ -250,10 +222,6 @@ function sf() {
   };
   var comm='ssid='+encodeURIComponent(id('ssid').value)+'&pass='+encodeURIComponent(id('pass').value);
   if(protectedAP){if(id('setupCode').value.length!==8){alert('Enter the setup code.');return;}comm+='&code='+encodeURIComponent(id('setupCode').value.toUpperCase());}
-  if(id('bssid').value.length>0) {
-    if(id('channel').value.length>0) comm+='&extra='+encodeURIComponent(id('bssid').value+'@'+id('channel').value);
-    else comm+='&extra='+encodeURIComponent(id('bssid').value+'@0');
-  }
   xhr.open('POST', 'ccap', true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');xhr.send(comm);
   setConfigDisabled(true);
   id('butt').disabled=true;
@@ -264,14 +232,13 @@ function loadSSIDs() {
   xhr.onreadystatechange=function() {
     if(xhr.readyState==4 && xhr.status==200) {
       var jd=JSON.parse(xhr.responseText), i;
-      if(typeof jd.scanned !== 'object') return;
+      if(!Array.isArray(jd.scanned)) return;
       protectedAP=jd.protected===1;id('setupCodeGroup').hidden=!protectedAP;
-      ssids = jd.scanned;
-      ssids.sort((a,b) => {return b[2]-a[2];}); // sort by signal strength
+      ssids = uniqueNetworks(jd.scanned);
       var tableBody = document.querySelector("#rd tbody");
       tableBody.innerHTML = ''; // Clear the '(Scanning...)' message
       if (!ssids || ssids.length === 0) {
-          tableBody.innerHTML = "<tr><td colspan='4'>No networks found.</td></tr>";
+          tableBody.innerHTML = "<tr><td colspan='2'>No networks found.</td></tr>";
           return;
       }
       for(i=0;i<ssids.length;i++) {
@@ -279,16 +246,12 @@ function loadSSIDs() {
         var row=tableBody.insertRow(-1);
         var cell1 = row.insertCell(0);
         var cell2 = row.insertCell(1);
-        var cell3 = row.insertCell(2);
-        var cell4 = row.insertCell(3);
         var label=document.createElement('label'),radio=document.createElement('input');
         label.style.cssText='display:flex;align-items:center;font-weight:normal;margin:0';
         radio.name='ssids';radio.type='radio';radio.style.marginRight='8px';
         radio.addEventListener('click',((index)=>()=>sel(index))(i));
         label.append(radio,document.createTextNode(truncateStr(ssids[i][0],15)));cell1.append(label);
-        cell2.textContent = ssids[i][1];
-        cell3.textContent = ssids[i][2] + " dBm (" + strength + ")";
-        cell4.textContent = ssids[i][3];
+        cell2.textContent = ssids[i][2] + " dBm (" + strength + ")";
       }
     };
   }

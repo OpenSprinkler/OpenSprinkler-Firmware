@@ -2838,8 +2838,14 @@ void server_json_debug(OTF_PARAMS_DEF) {
 		bfill.emit_p(PSTR("\"wifi_recovery\":{\"state\":\"$S\",\"attempts\":$L,\"timeouts\":$L,"
 			"\"failures\":$L,\"disconnects\":$L,\"connections\":$L,"),
 			wifi.status(), wifi.attempts(), wifi.timeouts(), wifi.failures(), wifi.disconnects(), wifi.connections());
-		bfill.emit_p(PSTR("\"hint_allowed\":$D,\"retry_ms\":$L,\"attempt_age_ms\":$L,\"last_outage_ms\":$L},"),
+		bfill.emit_p(PSTR("\"hint_allowed\":$D,\"retry_ms\":$L,\"attempt_age_ms\":$L,\"last_outage_ms\":$L"),
 			(int)wifi.hint_allowed(), wifi.retry_in_ms(now), wifi.attempt_age_ms(now), wifi.last_outage_ms());
+#ifdef OS_WIFI_AP_SELECTION
+		const auto selection = station_selection_status();
+		bfill.emit_p(PSTR(",\"ap_selection\":$D,\"scan_disabled\":$D,\"scans\":$L,\"scan_timeouts\":$L,\"attempt\":\"$S\""),
+			(int)selection.enabled, (int)selection.scan_disabled, selection.scans, selection.timeouts, wifi.attempt_name());
+#endif
+		bfill.emit_p(PSTR("},"));
 	}
 #endif
 	#ifdef OTF_ESP32_WSS
@@ -2933,8 +2939,8 @@ void server_json_debug(OTF_PARAMS_DEF) {
 		}
 		bfill.emit_p(PSTR("}"));
 	} else {
-		bfill.emit_p(PSTR("\"rssi\":$D,\"bssid\":\"$S\",\"bssidchl\":\"$O\"}"),
-		WiFi.RSSI(), WiFi.BSSIDstr().c_str(), SOPT_STA_BSSID_CHL);
+		bfill.emit_p(PSTR("\"rssi\":$D,\"bssid\":\"$S\",\"channel\":$D,\"bssidchl\":\"$O\"}"),
+		WiFi.RSSI(), WiFi.BSSIDstr().c_str(), (int)WiFi.channel(), SOPT_STA_BSSID_CHL);
 	}
 /*
 // print out all log files and all files in the main folder with file sizes
@@ -2967,8 +2973,8 @@ void server_json_debug(OTF_PARAMS_DEF) {
 		emit_ethernet_health();
 		bfill.emit_p(PSTR("}"));
 	} else {
-		bfill.emit_p(PSTR("\"rssi\":$D,\"bssid\":\"$S\",\"bssidchl\":\"$O\"}"),
-			WiFi.RSSI(), WiFi.BSSIDstr().c_str(), SOPT_STA_BSSID_CHL);
+		bfill.emit_p(PSTR("\"rssi\":$D,\"bssid\":\"$S\",\"channel\":$D,\"bssidchl\":\"$O\"}"),
+			WiFi.RSSI(), WiFi.BSSIDstr().c_str(), (int)WiFi.channel(), SOPT_STA_BSSID_CHL);
 	}
 	#else
 	(uint32_t)freeHeap());

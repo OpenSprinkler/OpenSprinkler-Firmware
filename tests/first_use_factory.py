@@ -43,6 +43,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default="./OpenSprinkler")
     parser.add_argument("--port", type=int, default=18080)
+    parser.add_argument("--check-ap-selection", action="store_true")
     args = parser.parse_args()
     binary = Path(args.binary).resolve()
     with tempfile.TemporaryDirectory(prefix="os-first-use-factory-") as directory:
@@ -50,16 +51,30 @@ def main():
         with DemoServer(binary, args.port) as server:
             marker = assert_pending(server)
             digest = claim(server, "factory password 123")
+            if args.check_ap_selection:
+                assert server.get_json("jo", {"pw": digest})["apsel"] == 1
             shutil.copytree(server.temp_dir.name, seed, dirs_exist_ok=True)
         options = seed / "iopts.dat"
         with options.open("r+b") as f:
             f.seek(40)  # IOPT_FW_MINOR
             f.write(bytes([7]))
+            if args.check_ap_selection:
+                f.truncate(options.stat().st_size - 1)  # Pre-selection layout.
         with DemoServer(binary, args.port, seed) as server:
             # An upgrade within 2.2.1 may change the minor build number, but
             # must not require another claim or revert the password.
             assert server.get_json("jo", {"pw": digest})["ipas"] == 0
             assert server.get_json("jo") == {"fwv": 221}
+            if args.check_ap_selection:
+                assert server.get_json("jo", {"pw": digest})["apsel"] == 1
+                assert server.get_json("co", {"pw": digest, "apsel": 0})["result"] == 1
+                assert server.get_json("jo", {"pw": digest})["apsel"] == 0
+                assert server.get_json("co", {"pw": digest, "apsel": 2})["result"] != 1
+                shutil.copytree(server.temp_dir.name, seed, dirs_exist_ok=True)
+        if args.check_ap_selection:
+            with DemoServer(binary, args.port, seed) as server:
+                assert server.get_json("jo", {"pw": digest})["apsel"] == 0
+            print("PASS AP selection factory default, upgrade default, validation and persistence")
         with options.open("r+b") as f:
             f.write(bytes([220]))
         with DemoServer(binary, args.port, seed) as server:

@@ -6,8 +6,9 @@ namespace wifi_recovery {
 
 class Recovery {
 public:
-	enum class State : uint8_t { Stopped, Waiting, Connecting, Online };
-	enum class Action : uint8_t { None, ConnectPlain, ConnectHint, Cancel };
+	enum class State : uint8_t { Stopped, Waiting, Scanning, Connecting, Online };
+	enum class Action : uint8_t { None, ConnectPlain, ConnectHint, ConnectSelected, ConnectRanked, Scan, Cancel };
+	enum class Selection : uint8_t { Off, Scan, Native };
 	static constexpr uint32_t retry_min = 5000;
 	static constexpr uint32_t retry_max = 60000;
 	static constexpr uint32_t stable_ms = 30000;
@@ -24,7 +25,8 @@ public:
 		hint_allowed_ = hint;
 	}
 
-	Action step(uint32_t now, bool online, bool linked, bool failed, bool blocked) {
+	Action step(uint32_t now, bool online, bool linked, bool failed, bool blocked,
+		Selection selection = Selection::Off) {
 		const uint32_t elapsed = now - since_;
 		switch (state_) {
 		case State::Stopped:
@@ -39,9 +41,12 @@ public:
 			if (elapsed >= stable_ms) {
 				next_delay_ = retry_min;
 				wait(now, retry_min);
-			} else if (attempt_hint_) {
+			} else if (attempt_ == Action::ConnectHint) {
 				hint_allowed_ = false;
 				wait(now, retry_min);
+			} else if (enhanced_attempt()) {
+				plain_next_ = true;
+				backoff(now);
 			} else backoff(now);
 			return Action::Cancel;
 		case State::Connecting:
@@ -52,15 +57,20 @@ public:
 				++connections_;
 				return Action::None;
 			}
-			if (elapsed < (attempt_hint_ ? hint_timeout_ms : plain_timeout_ms) &&
+			if (elapsed < attempt_timeout() &&
 				(!failed || linked || elapsed < failure_grace_ms)) return Action::None;
-			if (elapsed >= (attempt_hint_ ? hint_timeout_ms : plain_timeout_ms)) ++timeouts_;
+			if (elapsed >= attempt_timeout()) ++timeouts_;
 			else ++failures_;
-			if (attempt_hint_) {
+			if (attempt_ == Action::ConnectHint) {
 				hint_allowed_ = false;
+				wait(now, retry_min);
+			} else if (enhanced_attempt()) {
+				plain_next_ = true;
 				wait(now, retry_min);
 			} else backoff(now);
 			return Action::Cancel;
+		case State::Scanning:
+			return Action::None; // Adapter reports completion or timeout.
 		case State::Waiting:
 			if (elapsed < wait_ms_) return Action::None;
 			// A late association belongs to the cancelled attempt, not a new one.
@@ -69,19 +79,51 @@ public:
 				return Action::Cancel;
 			}
 			if (blocked && uint32_t(now - offline_since_) < update_hold_max) return Action::None;
+			if (selection == Selection::Scan && !plain_next_ && !scan_ready_) {
+				state_ = State::Scanning;
+				since_ = now;
+				return Action::Scan;
+			}
 			state_ = State::Connecting;
 			since_ = now;
-			attempt_hint_ = hint_allowed_;
+			attempt_ = Action::ConnectPlain;
+			if (!plain_next_) {
+				if (selection == Selection::Native) attempt_ = Action::ConnectRanked;
+				else if (selection == Selection::Scan && scan_ready_ && scan_target_) attempt_ = Action::ConnectSelected;
+				else if (selection == Selection::Off && hint_allowed_) attempt_ = Action::ConnectHint;
+			}
+			plain_next_ = scan_ready_ = scan_target_ = false;
 			++attempts_;
-			return attempt_hint_ ? Action::ConnectHint : Action::ConnectPlain;
+			return attempt_;
 		}
 		return Action::None;
 	}
+
+	void scan_finished(uint32_t now, bool target) {
+		if (state_ != State::Scanning) return;
+		scan_ready_ = true;
+		scan_target_ = target;
+		wait(now, 0);
+	}
+
+	void discard_scan_target() { scan_target_ = false; }
+	Action current_attempt() const { return attempt_; }
+	const char *attempt_name() const {
+		switch (attempt_) {
+		case Action::ConnectHint: return "hint";
+		case Action::ConnectSelected: return "selected";
+		case Action::ConnectRanked: return "ranked";
+		case Action::ConnectPlain: return "plain";
+		default: return "none";
+		}
+	}
+	uint32_t online_age_ms(uint32_t now) const { return state_ == State::Online ? uint32_t(now - since_) : 0; }
 
 	State state() const { return state_; }
 	const char *status() const {
 		switch (state_) {
 		case State::Waiting: return "waiting";
+		case State::Scanning: return "scanning";
 		case State::Connecting: return "connecting";
 		case State::Online: return "online";
 		default: return "stopped";
@@ -104,6 +146,10 @@ public:
 	}
 
 private:
+	bool enhanced_attempt() const { return attempt_ == Action::ConnectSelected || attempt_ == Action::ConnectRanked; }
+	uint32_t attempt_timeout() const {
+		return attempt_ == Action::ConnectHint || attempt_ == Action::ConnectSelected ? hint_timeout_ms : plain_timeout_ms;
+	}
 	void wait(uint32_t now, uint32_t delay) {
 		state_ = State::Waiting;
 		since_ = now;
@@ -115,7 +161,8 @@ private:
 	}
 	State state_ = State::Stopped;
 	uint32_t since_ = 0, offline_since_ = 0, wait_ms_ = 0, next_delay_ = retry_min;
-	bool hint_allowed_ = false, attempt_hint_ = false;
+	bool hint_allowed_ = false, plain_next_ = false, scan_ready_ = false, scan_target_ = false;
+	Action attempt_ = Action::None;
 	uint32_t attempts_ = 0, timeouts_ = 0, failures_ = 0, disconnects_ = 0, connections_ = 0;
 	uint32_t last_outage_ms_ = 0;
 };

@@ -23,6 +23,9 @@
 #include "platform/hostname.h"
 #ifdef OS_WIFI_RECOVERY
 #include "OpenSprinkler.h"
+#ifdef OS_WIFI_AP_SELECTION
+#include "services/wifi_ap_selection.h"
+#endif
 #endif
 
 String scan_network() {
@@ -97,6 +100,60 @@ void start_network_sta(const char *ssid, const char *pass, int32_t channel, cons
 #ifdef OS_WIFI_RECOVERY
 namespace {
 wifi_recovery::Recovery station_recovery;
+using Action = wifi_recovery::Recovery::Action;
+using Selection = wifi_recovery::Recovery::Selection;
+
+#ifdef OS_WIFI_AP_SELECTION
+bool selection_enabled = false;
+uint32_t scan_count = 0, scan_timeouts = 0;
+bool scan_broken = false;
+#if defined(ESP8266)
+wifi_recovery::CandidateSelector selector;
+wifi_recovery::Candidate selected;
+uint32_t scan_started = 0, selected_at = 0;
+
+void begin_selection_scan(uint32_t now) {
+	selector.begin();
+	selected = {};
+	scan_started = now;
+	++scan_count;
+	WiFi.scanNetworks(true, true, 0,
+		reinterpret_cast<uint8_t *>(const_cast<char *>(OpenSprinkler::wifi_ssid.c_str())));
+}
+
+void service_selection_scan(uint32_t now) {
+	const int count = WiFi.scanComplete();
+	if (count == WIFI_SCAN_RUNNING && uint32_t(now - scan_started) < 10000) return;
+	if (count == WIFI_SCAN_RUNNING) {
+		// scanDelete() cannot cancel an in-progress scan in core 3.1.2.
+		// Recover the offline radio once, then use plain SSID for this boot.
+		++scan_timeouts;
+		scan_broken = true;
+		WiFi.mode(WIFI_OFF);
+		WiFi.mode(WIFI_STA);
+		hostname_apply_wifi();
+		WiFi.setAutoReconnect(false);
+		WiFi.disconnect(false, false);
+		WiFi.setSleep(false);
+		WiFi.setOutputPower(20.5);
+		OpenSprinkler::config_ip();
+	} else if (WiFi.status() != WL_CONNECTED) {
+		const bool secured = OpenSprinkler::wifi_pass.length() != 0;
+		for (int i = 0; i < count; ++i) {
+			const auto *entry = WiFi.getScanInfoByIndex(i);
+			if (!entry || !wifi_recovery::matching_ssid(OpenSprinkler::wifi_ssid.c_str(), entry->ssid, sizeof(entry->ssid))) continue;
+			const uint8_t enc = WiFi.encryptionType(i);
+			if (secured ? (enc != ENC_TYPE_CCMP && enc != ENC_TYPE_TKIP && enc != ENC_TYPE_AUTO) : enc != ENC_TYPE_NONE) continue;
+			selector.offer(now, entry->bssid, entry->channel, entry->rssi);
+		}
+		selected = selector.best();
+	}
+	WiFi.scanDelete();
+	selected_at = now;
+	station_recovery.scan_finished(now, selected.valid);
+}
+#endif
+#endif
 
 bool station_failed() {
 	const auto status = WiFi.status();
@@ -121,7 +178,7 @@ void cancel_station_attempt() {
 	WiFi.disconnect(false, false);
 }
 
-void begin_station_attempt(bool hint) {
+void begin_station_attempt(Action attempt) {
 	if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
 	hostname_apply_wifi();
 	WiFi.setSleep(false);
@@ -130,9 +187,20 @@ void begin_station_attempt(bool hint) {
 	WiFi.setOutputPower(20.5);
 #else
 	OpenSprinkler::config_ip();
+#ifdef OS_WIFI_AP_SELECTION
+	WiFi.setScanMethod(attempt == Action::ConnectRanked ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN);
+	WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 #endif
-	WiFi.begin(OpenSprinkler::wifi_ssid.c_str(), OpenSprinkler::wifi_pass.c_str(),
-		hint ? OpenSprinkler::wifi_channel : 0, hint ? OpenSprinkler::wifi_bssid : nullptr);
+#endif
+	const uint8_t *bssid = attempt == Action::ConnectHint ? OpenSprinkler::wifi_bssid : nullptr;
+	int32_t channel = bssid ? OpenSprinkler::wifi_channel : 0;
+#if defined(OS_WIFI_AP_SELECTION) && defined(ESP8266)
+	if (attempt == Action::ConnectSelected && selected.valid) {
+		bssid = selected.bssid;
+		channel = selected.channel;
+	}
+#endif
+	WiFi.begin(OpenSprinkler::wifi_ssid.c_str(), OpenSprinkler::wifi_pass.c_str(), channel, bssid);
 #if defined(ESP8266)
 	OpenSprinkler::config_ip();
 #endif
@@ -148,22 +216,64 @@ bool station_ip_ready() {
 void start_station_recovery() {
 	if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
 	cancel_station_attempt();
-	const bool hint = !OpenSprinkler::wifi_testmode && OpenSprinkler::wifi_channel < 255 &&
+	bool hint = !OpenSprinkler::wifi_testmode && OpenSprinkler::wifi_channel < 255 &&
 		OpenSprinkler::sopt_load(SOPT_STA_BSSID_CHL).length() > 0;
+#ifdef OS_WIFI_AP_SELECTION
+	selection_enabled = !OpenSprinkler::wifi_testmode && OpenSprinkler::iopts[IOPT_WIFI_AP_SELECTION] == 1;
+	// Automatic uses attempt-scoped selection; Off uses ordinary SSID association.
+	hint = false;
+#endif
 	station_recovery.start(millis(), hint);
 }
 
 void service_station_recovery(bool blocked) {
-	using Action = wifi_recovery::Recovery::Action;
-	switch (station_recovery.step(millis(), station_ip_ready(), station_linked(),
-		station_failed(), blocked)) {
-	case Action::ConnectHint: begin_station_attempt(true); break;
-	case Action::ConnectPlain: begin_station_attempt(false); break;
-	case Action::Cancel: cancel_station_attempt(); break;
+	const uint32_t now = millis();
+	Selection selection = Selection::Off;
+#ifdef OS_WIFI_AP_SELECTION
+#if defined(ESP8266)
+	if (station_recovery.state() == wifi_recovery::Recovery::State::Scanning) {
+		service_selection_scan(now);
+		return;
+	}
+	if (scan_broken && WiFi.scanComplete() >= 0) WiFi.scanDelete();
+	if (station_recovery.state() == wifi_recovery::Recovery::State::Waiting && selected.valid && uint32_t(now - selected_at) >= 15000) {
+		selected = {};
+		station_recovery.discard_scan_target();
+	}
+	if (selection_enabled && !scan_broken) selection = Selection::Scan;
+	const auto previous_state = station_recovery.state();
+	const bool short_connection = station_recovery.online_age_ms(now) < wifi_recovery::Recovery::stable_ms;
+#else
+	if (selection_enabled) selection = Selection::Native;
+#endif
+#endif
+	const Action action = station_recovery.step(now, station_ip_ready(), station_linked(), station_failed(), blocked, selection);
+	switch (action) {
+	case Action::ConnectHint: case Action::ConnectPlain: case Action::ConnectSelected: case Action::ConnectRanked:
+		begin_station_attempt(action); break;
+	case Action::Scan:
+#if defined(OS_WIFI_AP_SELECTION) && defined(ESP8266)
+		begin_selection_scan(now);
+#else
+		station_recovery.scan_finished(now, false);
+#endif
+		break;
+	case Action::Cancel:
+#if defined(OS_WIFI_AP_SELECTION) && defined(ESP8266)
+		if (station_recovery.current_attempt() == Action::ConnectSelected &&
+			(previous_state == wifi_recovery::Recovery::State::Connecting ||
+			 (previous_state == wifi_recovery::Recovery::State::Online && short_connection))) selector.failed(now, selected);
+		selected = {};
+		station_recovery.discard_scan_target();
+#endif
+		cancel_station_attempt(); break;
 	case Action::None: break;
 	}
 }
 
 const wifi_recovery::Recovery &station_recovery_status() { return station_recovery; }
+#ifdef OS_WIFI_AP_SELECTION
+StationSelectionStatus station_selection_status() { return {selection_enabled, scan_broken, scan_count, scan_timeouts}; }
+#endif
 #endif
 #endif

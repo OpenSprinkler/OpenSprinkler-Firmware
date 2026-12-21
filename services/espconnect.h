@@ -40,4 +40,8 @@ bool station_ip_ready();
 void start_station_recovery();
 void service_station_recovery(bool blocked);
 const wifi_recovery::Recovery &station_recovery_status();
+#ifdef OS_WIFI_AP_SELECTION
+struct StationSelectionStatus { bool enabled, scan_disabled; uint32_t scans, timeouts; };
+StationSelectionStatus station_selection_status();
+#endif
 #endif
