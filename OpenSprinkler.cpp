@@ -680,8 +680,13 @@ unsigned char OpenSprinkler::start_ether() {
 bool OpenSprinkler::network_connected(void) {
 	if(useEth)
 		return eth.connected();
+#ifdef OS_WIFI_RECOVERY
+	else
+		return get_wifi_mode() == OS_WIFI_MODE_STA && state == OS_STATE_CONNECTED && station_ip_ready();
+#else
 	else
 		return (get_wifi_mode()==OS_WIFI_MODE_STA && WiFi.status()==WL_CONNECTED && state==OS_STATE_CONNECTED);
+#endif
 }
 
 /** Reboot controller */
@@ -1909,6 +1914,11 @@ void default_http_callback(char* buffer) {
 }
 
 int8_t OpenSprinkler::send_http_request(const char* server, uint16_t port, char* p, void(*callback)(char*), bool usessl, uint16_t timeout) {
+#if defined(ARDUINO) && defined(OS_WIFI_RECOVERY)
+	// Network stations cannot be reached during a known STA outage. Do not
+	// delay local output timing trying DNS/TCP or replay the request later.
+	if (!useEth && get_wifi_mode() == OS_WIFI_MODE_STA && !network_connected()) return HTTP_RQT_CONNECT_ERR;
+#endif
 
 	if(server == NULL || server[0]==0 || port==0 ) { // sanity checking
 		DEBUG_PRINTLN("server:port is invalid!");
@@ -3067,14 +3077,23 @@ void OpenSprinkler::lcd_print_screen(char c) {
 		lcd.write(eth.connected()?ICON_ETHER_CONNECTED:ICON_ETHER_DISCONNECTED);
 	}
 	else {
+#ifdef OS_WIFI_RECOVERY
+		const bool connected = get_wifi_mode() == OS_WIFI_MODE_STA ? network_connected() : WiFi.status() == WL_CONNECTED;
+		lcd.write(connected ? ICON_WIFI_CONNECTED : ICON_WIFI_DISCONNECTED);
+#else
 		lcd.write(WiFi.status()==WL_CONNECTED?ICON_WIFI_CONNECTED:ICON_WIFI_DISCONNECTED);
+#endif
 	}
 #else
 	lcd.write(status.network_fails>2?ICON_ETHER_DISCONNECTED:ICON_ETHER_CONNECTED);  // if network failure detection is more than 2, display disconnect icon
 #endif
 
 	#if defined(ARDUINO)
-	if(useEth || (get_wifi_mode()==OS_WIFI_MODE_STA && WiFi.status()==WL_CONNECTED && WiFi.localIP())) {
+	if(useEth || (get_wifi_mode()==OS_WIFI_MODE_STA && WiFi.status()==WL_CONNECTED && WiFi.localIP())
+#ifdef OS_WIFI_RECOVERY
+		|| (get_wifi_mode()==OS_WIFI_MODE_STA && station_recovery_status().ever_online())
+#endif
+	) {
 	#else
 	{
 	#endif
@@ -3537,6 +3556,9 @@ void OpenSprinkler::config_ip() {
 
 void OpenSprinkler::save_network_ip() {
 	if (!iopts[IOPT_USE_DHCP]) return;
+#ifdef OS_WIFI_RECOVERY
+	if (!useEth && station_recovery_status().state() != wifi_recovery::Recovery::State::Stopped && !network_connected()) return;
+#endif
 	if (useEth ? !eth.connected() : WiFi.status() != WL_CONNECTED) return;
 	IPAddress ip = useEth ? eth.localIP() : WiFi.localIP();
 	if ((uint32_t)ip == 0 || (ip[0] == 169 && ip[1] == 254)) return; // Skip outages and AutoIP.

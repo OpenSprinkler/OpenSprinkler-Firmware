@@ -69,6 +69,14 @@
 extern OpenSprinkler os;
 extern char tmp_buffer[];
 
+static bool mqtt_network_ready() {
+	if (os.status.network_fails > 0) return false;
+#if defined(ARDUINO) && defined(OS_WIFI_RECOVERY)
+	if (!useEth && os.get_wifi_mode() == OS_WIFI_MODE_STA) return os.network_connected();
+#endif
+	return true;
+}
+
 #define OS_MQTT_KEEPALIVE      60
 #define MQTT_DEFAULT_PORT    1883  // Default port for MQTT. Can be overwritten through App config
 #define MQTT_MAX_HOST_LEN      50  // Maximum broker/host name length
@@ -206,7 +214,7 @@ void OSMqtt::begin(void) {
 
 	DEBUG_LOGF("MQTT Begin: Config (%s:%d %s) %s\r\n", _host, _port, _username, _enabled ? "Enabled" : "Disabled");
 
-	if (mqtt_client == NULL || os.status.network_fails > 0) return;
+	if (mqtt_client == NULL || !mqtt_network_ready()) return;
 
 	if (_connected()) {
 		_disconnect();
@@ -222,7 +230,7 @@ void OSMqtt::begin(void) {
 void OSMqtt::publish(const char *topic, const char *payload) {
 	DEBUG_LOGF("MQTT Publish: %s %s\r\n", topic, payload);
 
-	if (mqtt_client == NULL || !_enabled || os.status.network_fails > 0) return;
+	if (mqtt_client == NULL || !_enabled || !mqtt_network_ready()) return;
 
 	if (!_connected()) {
 		DEBUG_LOGF("MQTT Publish: Not connected\r\n");
@@ -236,7 +244,7 @@ void OSMqtt::publish(const char *topic, const char *payload) {
 void OSMqtt::subscribe(void){
 	if(_sub_topic[0] == 0) { _done_subscribed = true; return; }
 
-	if (mqtt_client == NULL || !_enabled || os.status.network_fails > 0) return;
+	if (mqtt_client == NULL || !_enabled || !mqtt_network_ready()) return;
 
 	if (!_connected()) {
 		return;
@@ -249,7 +257,7 @@ void OSMqtt::subscribe(void){
 void OSMqtt::loop(void) {
 	static uint32_t last_reconnect_attempt = 0;
 
-	if (mqtt_client == NULL || !_enabled || os.status.network_fails > 0) return;
+	if (mqtt_client == NULL || !_enabled || !mqtt_network_ready()) return;
 
 	// Only attemp to reconnect every MQTT_RECONNECT_DELAY seconds to avoid blocking the main loop
 	if (!_connected() && (millis() - last_reconnect_attempt >= MQTT_RECONNECT_DELAY * 1000UL)) {

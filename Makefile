@@ -82,7 +82,14 @@ test-otc-transport:
 		$(CXX) -std=gnu++14 -Wall -Wextra -Werror -I. tests/otc_transport_test.cpp -o "$$output"; \
 		"$$output"
 
-test-api: test-updater-security test-loop-stats test-client-id test-ntp-sync test-otc-transport
+.PHONY: test-wifi-recovery
+test-wifi-recovery:
+	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \
+		$(CXX) -std=gnu++14 -O2 -Wall -Wextra -Werror -I. tests/wifi_recovery_test.cpp -o "$$output"; \
+		"$$output"
+	python3 tests/test_wifi_recovery_adapter.py
+
+test-api: test-updater-security test-loop-stats test-client-id test-ntp-sync test-otc-transport test-wifi-recovery
 test-api: test-hostname test-board-profiles test-hardware-detection test-storage-files test-sprinkler-log test-firmware-release test-buffer-filler test-string-buffer test-sensor-units test-system-internal-sensor test-weather-sensor-cache test-weather-failsafe test-output-sequencer test-bundle-codec test-w5500-frame test-ch390 test-ethernet-lifecycle test-flow-rate-window test-cycle-soak test-cycle-scheduler test-runtime-queue test-station-extra
 	python3 -B -m unittest tests/test_esp8266_stack_guard.py
 	$(MAKE) clean

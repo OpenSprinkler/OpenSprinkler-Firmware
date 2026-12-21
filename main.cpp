@@ -480,6 +480,43 @@ static void service_w5500_recovery();
 #if defined(ARDUINO)
 bool start_server_ap();
 void start_server_client();
+#ifdef OS_WIFI_RECOVERY
+static void service_managed_wifi() {
+	static bool started = false;
+	static bool listeners_started = false;
+	if (!started) {
+		start_station_recovery();
+		started = true;
+		led_blink_ms = LED_SLOW_BLINK;
+		os.lcd.setCursor(0, -1);
+		os.lcd.print(F("Connecting to..."));
+		os.lcd.setCursor(0, 2);
+		os.lcd.print(os.wifi_ssid);
+	}
+	const bool was_online = os.state == OS_STATE_CONNECTED;
+	service_station_recovery(firmware_update.busy() || firmware_update.phase() == FirmwareUpdatePhase::Success);
+	if (station_recovery_status().state() == wifi_recovery::Recovery::State::Online) {
+		os.state = OS_STATE_CONNECTED;
+		if (!was_online) {
+			if (!listeners_started) {
+				led_blink_ms = 0;
+				os.set_screen_led(LOW);
+				os.lcd.clear();
+				start_server_client();
+				listeners_started = true;
+			}
+			os.save_network_ip();
+		}
+		if (update_server) update_server->handleClient();
+		loop_otf(os.network_connected());
+	} else {
+		os.state = OS_STATE_CONNECTING;
+#ifdef OTF_ESP32_WSS
+		if (otf && otf->cloudTransportActive()) otf->pauseCloud();
+#endif
+	}
+}
+#endif
 #if defined(ESP8266)
 static Ticker reboot_ticker;
 #else
@@ -767,6 +804,14 @@ void do_loop()
 	#if defined(ESP8266)
 	static uint32_t wifi_bssid_fallback_at = 0;
 	#endif
+#ifdef OS_WIFI_RECOVERY
+	// AP provisioning may temporarily set STA mode just before its reboot.
+	// Only the station path chosen at boot owns the recovery manager.
+	static const bool managed_sta_boot = !useEth && os.get_wifi_mode() == OS_WIFI_MODE_STA;
+	if (managed_sta_boot && os.state != OS_STATE_WAIT_REBOOT && os.get_wifi_mode() == OS_WIFI_MODE_STA) {
+		service_managed_wifi();
+	} else
+#endif
 	switch(os.state) {
 	case OS_STATE_INITIAL:
 		if(useEth) {

@@ -21,6 +21,9 @@
 
 #include "espconnect.h"
 #include "platform/hostname.h"
+#ifdef OS_WIFI_RECOVERY
+#include "OpenSprinkler.h"
+#endif
 
 String scan_network() {
 	WiFi.mode(WIFI_STA);
@@ -90,4 +93,77 @@ void start_network_sta(const char *ssid, const char *pass, int32_t channel, cons
 	WiFi.setAutoReconnect(true); // enable auto reconnect
 	WiFi.begin(ssid, pass, channel, bssid);
 }
+
+#ifdef OS_WIFI_RECOVERY
+namespace {
+wifi_recovery::Recovery station_recovery;
+
+bool station_failed() {
+	const auto status = WiFi.status();
+	return status == WL_NO_SSID_AVAIL || status == WL_CONNECT_FAILED
+#if defined(ESP8266)
+		|| status == WL_WRONG_PASSWORD
+#endif
+		;
+}
+
+bool station_linked() {
+#if defined(ESP32)
+	// The netif association bit can be set before DHCP has supplied an IP.
+	return WiFi.STA.connected();
+#else
+	return WiFi.status() == WL_CONNECTED;
+#endif
+}
+
+void cancel_station_attempt() {
+	WiFi.setAutoReconnect(false);
+	WiFi.disconnect(false, false);
+}
+
+void begin_station_attempt(bool hint) {
+	if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
+	hostname_apply_wifi();
+	WiFi.setSleep(false);
+	WiFi.setAutoReconnect(false);
+#if defined(ESP8266)
+	WiFi.setOutputPower(20.5);
+#else
+	OpenSprinkler::config_ip();
+#endif
+	WiFi.begin(OpenSprinkler::wifi_ssid.c_str(), OpenSprinkler::wifi_pass.c_str(),
+		hint ? OpenSprinkler::wifi_channel : 0, hint ? OpenSprinkler::wifi_bssid : nullptr);
+#if defined(ESP8266)
+	OpenSprinkler::config_ip();
+#endif
+}
+} // namespace
+
+bool station_ip_ready() {
+	if (WiFi.status() != WL_CONNECTED) return false;
+	const IPAddress ip = WiFi.localIP();
+	return ip && (!OpenSprinkler::iopts[IOPT_USE_DHCP] || ip[0] != 169 || ip[1] != 254);
+}
+
+void start_station_recovery() {
+	if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
+	cancel_station_attempt();
+	const bool hint = !OpenSprinkler::wifi_testmode && OpenSprinkler::wifi_channel < 255 &&
+		OpenSprinkler::sopt_load(SOPT_STA_BSSID_CHL).length() > 0;
+	station_recovery.start(millis(), hint);
+}
+
+void service_station_recovery(bool blocked) {
+	using Action = wifi_recovery::Recovery::Action;
+	switch (station_recovery.step(millis(), station_ip_ready(), station_linked(),
+		station_failed(), blocked)) {
+	case Action::ConnectHint: begin_station_attempt(true); break;
+	case Action::ConnectPlain: begin_station_attempt(false); break;
+	case Action::Cancel: cancel_station_attempt(); break;
+	case Action::None: break;
+	}
+}
+
+const wifi_recovery::Recovery &station_recovery_status() { return station_recovery; }
+#endif
 #endif

@@ -2831,6 +2831,17 @@ void server_json_debug(OTF_PARAMS_DEF) {
 
 	bfill.emit_p(PSTR("{"));
 	const LoopStats& stats = loop_stats;
+#if defined(ARDUINO) && defined(OS_WIFI_RECOVERY)
+	const auto &wifi = station_recovery_status();
+	if (wifi.state() != wifi_recovery::Recovery::State::Stopped) {
+		const uint32_t now = millis();
+		bfill.emit_p(PSTR("\"wifi_recovery\":{\"state\":\"$S\",\"attempts\":$L,\"timeouts\":$L,"
+			"\"failures\":$L,\"disconnects\":$L,\"connections\":$L,"),
+			wifi.status(), wifi.attempts(), wifi.timeouts(), wifi.failures(), wifi.disconnects(), wifi.connections());
+		bfill.emit_p(PSTR("\"hint_allowed\":$D,\"retry_ms\":$L,\"attempt_age_ms\":$L,\"last_outage_ms\":$L},"),
+			(int)wifi.hint_allowed(), wifi.retry_in_ms(now), wifi.attempt_age_ms(now), wifi.last_outage_ms());
+	}
+#endif
 	#ifdef OTF_ESP32_WSS
 	extern uint32_t wss_dns_ms, wss_tcp_setup_ms, wss_tls_ms, wss_stack_min;
 	bfill.emit_p(PSTR("\"wss_stack_min\":$L,"), wss_stack_min);
