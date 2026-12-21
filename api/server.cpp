@@ -166,8 +166,10 @@ void on_ap_change_config(OTF_PARAMS_DEF) {
 				return;
 			}
 			if (!os.sopt_save(SOPT_STA_BSSID_CHL, extra)) storage_ok = false;
-			*mac=0; // terminate bssid string
-			str2mac(extra, os.wifi_bssid); // update controller variables
+			char bssid[18];
+			memcpy(bssid, extra, 17);
+			bssid[17] = 0;
+			str2mac(bssid, os.wifi_bssid); // don't mutate the shared parameter buffer
 			os.wifi_channel = chl;
 		} else {
 			if (!os.sopt_save(SOPT_STA_BSSID_CHL, DEFAULT_EMPTY_STRING)) storage_ok = false;
@@ -207,21 +209,49 @@ void on_ap_try_connect(OTF_PARAMS_DEF) {
 #endif
 
 
-/** Parse one number from a comma separate list */
-uint16_t parse_listdata(char **p) {
-	char* pv;
-	int i=0;
-	tmp_buffer[i]=0;
-	// copy to tmp_buffer until a non-number is encountered
-	for(pv=(*p);pv<(*p)+10;pv++) {
-		if ((*pv)=='-' || (*pv)=='+' || ((*pv)>='0'&&(*pv)<='9'))
-			tmp_buffer[i++] = (*pv);
-		else
-			break;
+// The API program value is [flags,day0,day1,[four starts],[durations]].
+// Parse directly from the complete decoded value; never walk beyond its NUL.
+static bool parse_program_value(const char *p, ProgramStruct &prog) {
+	if (!p) return false;
+	auto take = [&p](char delimiter) {
+		while (*p && isspace((unsigned char)*p)) ++p;
+		if (*p != delimiter) return false;
+		++p;
+		return true;
+	};
+	auto number = [&p](long minimum, long maximum, long &value) {
+		char *end;
+		value = strtol(p, &end, 10);
+		if (end == p || value < minimum || value > maximum) return false;
+		p = end;
+		return true;
+	};
+	long value;
+	if (!take('[') || !number(0, 255, value)) return false;
+	*(char*)(&prog) = (uint8_t)value;
+	for (uint8_t i = 0; i < 2; ++i) {
+		if (!take(',') || !number(0, 255, value)) return false;
+		prog.days[i] = (uint8_t)value;
 	}
-	tmp_buffer[i]=0;
-	*p = pv+1;
-	return (uint16_t)atol(tmp_buffer);
+	if (!take(',') || !take('[')) return false;
+	for (uint8_t i = 0; i < MAX_NUM_STARTTIMES; ++i) {
+		if ((i && !take(',')) || !number(-32768, 65535, value)) return false;
+		prog.starttimes[i] = (int16_t)value;
+	}
+	if (!take(']') || !take(',') || !take('[')) return false;
+	unsigned count = 0;
+	if (!take(']')) {
+		do {
+			if (!number(-32768, 65535, value)) return false;
+			if (count < os.nstations) prog.durations[count] = (uint16_t)value;
+			++count;
+		} while (take(','));
+		if (!take(']')) return false;
+	}
+	// Legacy clients, including Home Assistant, send short arrays or append
+	// readback metadata after durations. Missing zones stay off.
+	while (count < os.nstations) prog.durations[count++] = 0;
+	return true;
 }
 
 /** Manual start program
@@ -419,13 +449,9 @@ void server_change_program(OTF_PARAMS_DEF) {
 		snadj_ptr = &snadj;
 	}
 
-	if(!findKeyVal(FKV_SOURCE,tmp_buffer,TMP_BUFFER_SIZE, "v",false)) handle_return(HTML_DATA_MISSING);
-	char *pv = tmp_buffer+1;
-
-	// parse headers
-	*(char*)(&prog) = parse_listdata(&pv);
-	prog.days[0]= parse_listdata(&pv);
-	prog.days[1]= parse_listdata(&pv);
+	const char *program_value = req.getQueryParameter("v");
+	if (!program_value || !*program_value) handle_return(HTML_DATA_MISSING);
+	if (!parse_program_value(program_value, prog)) handle_return(HTML_DATA_FORMATERROR);
 
 	if (prog.type == PROGRAM_TYPE_INTERVAL) {
 		if (prog.days[1] == 0) handle_return(HTML_DATA_OUTOFBOUND)
@@ -435,25 +461,8 @@ void server_change_program(OTF_PARAMS_DEF) {
 		}
 	}
 
-	// parse start times
-	pv++; // this should be a '['
-	for (i=0;i<MAX_NUM_STARTTIMES;i++) {
-		prog.starttimes[i] = parse_listdata(&pv);
-	}
-	pv++; // this should be a ','
-	pv++; // this should be a '['
-	for (i=0;i<os.nstations;i++) {
-		uint16_t pre = parse_listdata(&pv);
-		prog.durations[i] = pre;
-	}
-	pv++; // this should be a ']'
-	pv++; // this should be a ']'
-	// parse program name
-
-	// i should be equal to os.nstations at this point
-	for(;i<MAX_NUM_STATIONS;i++) {
-		prog.durations[i] = 0;		 // clear unused field
-	}
+	// Ignore saved durations beyond the currently installed zone count.
+	for(i=os.nstations;i<MAX_NUM_STATIONS;i++) prog.durations[i] = 0;
 
 	if (pid==-1) {
 		if (pd.nprograms >= MAX_NUM_PROGRAMS) handle_return(HTML_DATA_OUTOFBOUND);
@@ -531,7 +540,7 @@ void server_json_options_main() {
 		emitted = true;
 	}
 
-	bfill.emit_p(PSTR(",\"dexp\":$D,\"mexp\":$D,\"hwt\":$D,"), os.detect_exp(), MAX_EXT_BOARDS, os.hw_type);
+	bfill.emit_p(PSTR(",\"dexp\":$D,\"mexp\":$D,\"hwt\":$D,\"post\":1,"), os.detect_exp(), MAX_EXT_BOARDS, os.hw_type);
 
 	// print master array
 	unsigned char masid, optidx;
@@ -657,6 +666,7 @@ void server_json_controller_main(OTF_PARAMS_DEF) {
 	bool clock_valid;
 	time_os_t curr_time = os.now_tz(clock_valid);
 	bfill.emit_p(PSTR("\"clock_valid\":$D,"), (int)clock_valid);
+	bfill.emit_p(PSTR("\"post\":1,"));
 	bfill.emit_p(PSTR("\"devt\":$L,\"nbrd\":$D,\"en\":$D,\"sn1\":$D,\"sn2\":$D,\"rd\":$D,\"rdst\":$L,"
 										"\"sunrise\":$D,\"sunset\":$D,\"eip\":$L,\"lwc\":$L,\"lswc\":$L,"
 										"\"lupt\":$L,\"lrbtc\":$D,\"lrun\":[$D,$D,$L,$L],\"pq\":$D,\"pt\":$L,\"nq\":$D,\"ocs\":$D,"),

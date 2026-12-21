@@ -159,7 +159,7 @@ void otf_send_result(const OTF::Request& request, OTF::Response& response,
 
 bool process_password(const OTF::Request& request, OTF::Response& response,
 	bool firmware_version_on_failure) {
-#if defined(DEMO)
+#if defined(DEMO) && !defined(OS_TEST_AUTH)
 	return true;
 #endif
 	if (os.iopts[IOPT_IGNORE_PASSWORD]) return true;
@@ -170,7 +170,11 @@ bool process_password(const OTF::Request& request, OTF::Response& response,
 		print_header(request, response);
 		begin_response(response);
 		iopt_get_json_name(IOPT_FW_VERSION, tmp_buffer);
-		bfill.emit_p(PSTR("{\"$S\":$D}"), tmp_buffer, os.iopts[0]);
+		// Legacy clients identify a failed login by the single fwv field.
+		// Capability discovery is only for a request without a credential.
+		bfill.emit_p(PSTR("{\"$S\":$D"), tmp_buffer, os.iopts[0]);
+		if (!password) bfill.emit_p(PSTR(",\"post\":1"));
+		bfill.emit_p(PSTR("}"));
 	} else {
 		otf_send_result(request, response, HTML_UNAUTHORIZED);
 	}

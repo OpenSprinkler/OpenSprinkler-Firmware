@@ -296,7 +296,7 @@ def check_combined(data):
 
 
 def check_request_bodies(server):
-    path = f"/jo?pw={PASSWORD_HASH}"
+    path = "/jo"
     # An overlong URL must not execute even a complete command at its start.
     enabled = server.get_json("jc")["en"]
     url = f"/cv?pw={PASSWORD_HASH}&en={1-enabled}&padding=" + "x" * 8200
@@ -308,15 +308,18 @@ def check_request_bodies(server):
         return (
             f"POST {path} HTTP/1.1\r\n"
             f"Host: 127.0.0.1\r\n"
+            f"Content-Type: application/x-www-form-urlencoded\r\n"
             f"Content-Length: {content_length}\r\n"
             f"Connection: close\r\n\r\n"
         ).encode()
 
-    fragmented = server.raw_http(
-        request("6"),
-        [(0, b"abc"), (0.05, b"def")],
-    )
+    body = f"pw={PASSWORD_HASH}".encode()
+    fragmented = server.raw_http(request(str(len(body))),
+        [(0, body[:6]), (0.05, body[6:])])
     assert fragmented.startswith(b"HTTP/1.1 200"), fragmented[:80]
+    assert "fwv" in json.loads(fragmented.split(b"\r\n\r\n", 1)[1])
+    legacy = server.raw_http(f"POST /jo?pw={PASSWORD_HASH} HTTP/1.1\r\nContent-Length: 0\r\n\r\n".encode())
+    assert legacy.startswith(b"HTTP/1.1 200"), legacy[:80]
 
     malformed = server.raw_http(request("12x"))
     assert malformed.startswith(b"HTTP/1.1 400"), malformed[:80]
@@ -330,7 +333,93 @@ def check_request_bodies(server):
         shutdown_write=True,
     )
     assert truncated.startswith(b"HTTP/1.1 408"), truncated[:80]
+    def form(path, body, status=200, media="application/x-www-form-urlencoded", extra=""):
+        headers = (f"POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {media}\r\n"
+                   f"Content-Length: {len(body)}\r\n{extra}\r\n").encode()
+        reply = server.raw_http(headers, [(0, body)])
+        assert reply.startswith(f"HTTP/1.1 {status}".encode()), reply[:120]
+        if status == 200:
+            return json.loads(reply.split(b"\r\n\r\n", 1)[1])
+
+    assert server.get_json("jc")["post"] == 1
+    prefix = f"pw={PASSWORD_HASH}&en={1-enabled}".encode()
+    for invalid in (b"&en=0", b"&%65n=0", b"&unused=%00", b"&unused=%Q0",
+                    b"&unused", b"&unused=" + b"x"*320):
+        form("/cv", prefix + invalid, 400)
+        assert server.get_json("jc")["en"] == enabled
+    form("/cv?en=0", prefix, 400)
+    form("/cv", prefix, 415, media="application/json")
+    form("/cv", prefix, 400, extra="Content-Length: 0\r\n")
+    form("/cv", prefix, 400, extra="Transfer-Encoding: chunked\r\n")
+    assert server.get_json("jc")["en"] == enabled
+    assert form("/cv", prefix)["result"] == 1
+    assert server.get_json("jc")["en"] == 1-enabled
+    assert form("/cv", f"pw={PASSWORD_HASH}&en={enabled}".encode())["result"] == 1
+    original = server.get_json("jc")["dname"]
+    assert form("/co", urllib.parse.urlencode(dict(pw=PASSWORD_HASH,dname="POST + & = test")).encode())["result"] == 1
+    assert server.get_json("jc")["dname"] == "POST + & = test"
+    assert server.get_json("co", {"dname": original or "OpenSprinkler"})["result"] == 1
+    # 72 long durations exceed the old 320-byte scratch buffer even before URL encoding.
+    assert server.get_json("co", {"ext": 8})["result"] == 1
+    program = [65, 127, 0, [0, -1, -1, -1], [64800] * 72]
+    values = dict(pw=PASSWORD_HASH, pid=-1, name="POST long program", v=json.dumps(program, separators=(",", ":")))
+    assert form("/cp", urllib.parse.urlencode(values).encode())["result"] == 1
+    saved = server.get_json("jp")
+    assert saved["pd"][-1][4] == [64800]*72
+    for malformed in ("[1", "[65,127,0,[0,-1,-1,-1],[0", "[65,127,0,[0,-1,-1,-1],[oops]]"):
+        values["v"] = malformed
+        assert form("/cp", urllib.parse.urlencode(values).encode())["result"] != 1
+        assert server.get_json("jp")["nprogs"] == saved["nprogs"]
+    assert form("/cr", urllib.parse.urlencode(dict(pw=PASSWORD_HASH, t=json.dumps([64800]*72), qo=0)).encode())["result"] == 1
+    assert server.get_json("jc")["nq"] == 72
+    assert server.get_json("cv", {"rsn": 1})["result"] == 1
+    # Legacy HA creates eight durations even on a larger system and sends
+    # trailing metadata when editing data obtained from /jp.
+    assert server.get_json("co", {"ext": 1})["result"] == 1
+    for durations, tail in [([12,34], []), ([13]*8, []), ([14]*8, [{}])]:
+        packed = [65,127,0,[0,-1,-1,-1],durations] + tail
+        params = dict(pid=-1, name="Legacy client", v=json.dumps(packed,separators=(",",":")))
+        assert server.get_json("cp",params)["result"] == 1
+        assert server.get_json("jp")["pd"][-1][4] == durations + [0]*(16-len(durations))
+        params["pid"] = server.get_json("jp")["nprogs"]-1
+        assert form("/cp", urllib.parse.urlencode(dict(params,pw=PASSWORD_HASH)).encode())["result"] == 1
+    # Names must have the same legacy truncation semantics by either method.
+    for name in ("x"*32, "Gem\u00fcsebeet hinten im Garten S\u00fcd"):
+        params["name"] = name
+        assert server.get_json("cp",params)["result"] == 1
+        get_saved = server.get_json("jp")["pd"][-1]
+        assert form("/cp", urllib.parse.urlencode(dict(params,pw=PASSWORD_HASH)).encode())["result"] == 1
+        assert server.get_json("jp")["pd"][-1] == get_saved
+    station = "Station " + "x"*30
+    assert server.get_json("cs", {"s0":station})["result"] == 1
+    names = server.get_json("jn")["snames"]
+    assert form("/cs", urllib.parse.urlencode(dict(pw=PASSWORD_HASH,s0=station,s1="Second")).encode())["result"] == 1
+    assert server.get_json("jn")["snames"][:2] == [names[0],"Second"]
+    # POST accepts a backup from a 200-zone Linux controller on smaller hardware.
+    params["v"] = json.dumps([65,127,0,[0,-1,-1,-1],[64800]*200],separators=(",",":"))
+    assert form("/cp", urllib.parse.urlencode(dict(params,pw=PASSWORD_HASH)).encode())["result"] == 1
+    assert server.get_json("jp")["pd"][-1][4] == [64800]*16
     print("PASS HTTP request body handling")
+
+
+def check_password_discovery(server):
+    def read(target, body=None):
+        headers = f"{'GET' if body is None else 'POST'} {target} HTTP/1.1\r\nHost: localhost\r\n"
+        if body is not None:
+            headers += f"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n"
+        response = server.raw_http((headers+"\r\n").encode(), [(0, body)] if body is not None else ())
+        assert response.startswith(b"HTTP/1.1 200"), response[:80]
+        return json.loads(response.split(b"\r\n\r\n", 1)[1])
+
+    version = server.get_json("jo")["fwv"]
+    for endpoint in ("/jo", "/ja"):
+        assert read(endpoint) == {"fwv": version, "post": 1}
+        assert read(endpoint+"?pw=bad") == {"fwv": version}
+        assert read(endpoint+"?pw=") == {"fwv": version}
+        assert read(endpoint, b"pw=bad") == {"fwv": version}
+        assert read(endpoint, b"pw=") == {"fwv": version}
+    assert read("/jo", f"pw={PASSWORD_HASH}".encode())["post"] == 1
+    print("PASS unauthenticated discovery preserves legacy wrong-password reply")
 
 
 def check_nested_option_encodings(server):
@@ -379,7 +468,12 @@ def check_nested_option_encodings(server):
 def check_control_commands(server):
     result = server.get_json("cm", {"sid": 0, "en": 1, "t": 64800, "qo": 0})
     assert result["result"] == 1, result
-    status = server.get_json("jc")
+    deadline = time.monotonic() + 3
+    while True:
+        status = server.get_json("jc")
+        if status["ps"][0][0] == 99 or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
     assert status["ps"][0][0] == 99, status["ps"][0]
     assert status["nq"] == 1, status["nq"]
 
@@ -1205,7 +1299,6 @@ def run_contract(server):
     for endpoint, check in checks:
         check(server.get_json(endpoint))
         print(f"PASS /{endpoint}")
-    check_request_bodies(server)
     check_control_commands(server)
     check_weather_failsafe(server)
     check_bundle_commands(server)
@@ -1219,6 +1312,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default="./OpenSprinkler")
     parser.add_argument("--port", type=int, default=18080)
+    parser.add_argument("--check-auth", action="store_true", help="Require OS_TEST_AUTH Demo build")
     args = parser.parse_args()
 
     binary = Path(args.binary).resolve()
@@ -1227,6 +1321,11 @@ def main():
 
     with DemoServer(binary, args.port) as server:
         run_contract(server)
+    with DemoServer(binary, args.port) as server:
+        check_request_bodies(server)
+    if args.check_auth:
+        with DemoServer(binary, args.port) as server:
+            check_password_discovery(server)
     with DemoServer(binary, args.port) as server:
         check_scoped_file_reads(server)
     with DemoServer(binary, args.port) as server:

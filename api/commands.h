@@ -13,6 +13,7 @@ public:
 
 	uint16_t get(char* buffer, uint16_t max_length, const char* key,
 		bool key_in_program_memory = false, uint8_t* key_found = nullptr) const;
+	const char* request_value(const char* key) const;
 
 private:
 	const OTF::Request* request;

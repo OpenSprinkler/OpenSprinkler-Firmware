@@ -31,16 +31,20 @@ uint16_t ParamSource::get(char* buffer, uint16_t max_length, const char* key,
 	return findKeyVal(data, length, buffer, max_length, key, key_in_program_memory, key_found);
 }
 
+const char* ParamSource::request_value(const char* key) const {
+	return request ? request->getQueryParameter(key) : nullptr;
+}
+
 namespace {
 
-bool parse_duration_list(char* value, uint16_t* durations, uint8_t count) {
+bool parse_duration_list(const char* value, uint16_t* durations, uint8_t count) {
 	memset(durations, 0, sizeof(*durations) * count);
 	if (!value || *value != '[') return false;
 	value++;
 
 	uint8_t index = 0;
 	for (; index < count && *value && *value != ']'; index++) {
-		char* end = value;
+		char* end;
 		long duration = strtol(value, &end, 10);
 		if (end == value) return false;
 		durations[index] = static_cast<uint16_t>(duration);
@@ -55,7 +59,7 @@ bool parse_duration_list(char* value, uint16_t* durations, uint8_t count) {
 
 	// Ignore valid entries left over from a previously larger station setup.
 	while (*value && *value != ']') {
-		char* end = value;
+		char* end;
 		strtol(value, &end, 10);
 		if (end == value) return false;
 		value = end;
@@ -239,11 +243,15 @@ uint8_t execute_manual_program(const ParamSource& params) {
 
 // Release request scratch arrays before entering the filesystem-heavy scheduler.
 static __attribute__((noinline)) uint8_t prepare_runonce(const ParamSource& params, uint8_t& queue_option) {
-	if (!params.get(tmp_buffer, TMP_BUFFER_SIZE, "t", false)) return HTML_DATA_MISSING;
+	const char *duration_list = params.request_value("t");
+	if (!duration_list) {
+		if (!params.get(tmp_buffer, TMP_BUFFER_SIZE, "t", false)) return HTML_DATA_MISSING;
+		duration_list = tmp_buffer;
+	}
 
 	ProgramStruct program{};
 	uint8_t station_count = os.nstations;
-	if (!parse_duration_list(tmp_buffer, program.durations, station_count)) {
+	if (!parse_duration_list(duration_list, program.durations, station_count)) {
 		return HTML_DATA_FORMATERROR;
 	}
 

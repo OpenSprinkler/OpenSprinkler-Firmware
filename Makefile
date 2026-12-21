@@ -86,8 +86,8 @@ test-api: test-updater-security test-loop-stats test-client-id test-ntp-sync tes
 test-api: test-hostname test-board-profiles test-hardware-detection test-storage-files test-sprinkler-log test-firmware-release test-buffer-filler test-string-buffer test-sensor-units test-system-internal-sensor test-weather-sensor-cache test-weather-failsafe test-output-sequencer test-bundle-codec test-w5500-frame test-ch390 test-ethernet-lifecycle test-flow-rate-window test-cycle-soak test-cycle-scheduler test-runtime-queue test-station-extra
 	python3 -B -m unittest tests/test_esp8266_stack_guard.py
 	$(MAKE) clean
-	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DWEATHER_RESPONSE_TEST_MAX_AGE_MS=2000 -DOS_TEST_NOTIFICATIONS -DOS_TEST_CLOCK"
-	python3 tests/api_contract.py --port $(TEST_HTTP_PORT)
+	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DWEATHER_RESPONSE_TEST_MAX_AGE_MS=2000 -DOS_TEST_NOTIFICATIONS -DOS_TEST_CLOCK -DOS_TEST_AUTH"
+	python3 tests/api_contract.py --port $(TEST_HTTP_PORT) --check-auth
 
 .PHONY: test-cycle-soak test-runtime-queue test-station-extra
 .PHONY: test-cycle-scheduler
