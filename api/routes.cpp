@@ -17,6 +17,10 @@ constexpr size_t max_duration_value = 200U * 7U + 64U;
 // Smaller destinations used by handlers must be checked before dispatch,
 // not after an earlier parameter has already changed controller state.
 bool post_field_valid(const char *path, const char *key, size_t length) {
+	if (!strcmp(path, "/claim")) {
+		if (!strcmp(key, "code")) return length == 8;
+		return (!strcmp(key, "npw") || !strcmp(key, "cpw")) && length <= 64;
+	}
 	// Duration arrays are parsed directly from the bounded request buffer.
 	if ((!strcmp(path, "/cp") && !strcmp(key, "v")) ||
 		(!strcmp(path, "/cr") && !strcmp(key, "t")))
@@ -34,7 +38,9 @@ bool post_field_valid(const char *path, const char *key, size_t length) {
 	if (!strcmp(path, "/ccap")) {
 		if (!strcmp(key, "ssid")) return length <= 32;
 		if (!strcmp(key, "pass")) return length <= 64;
+		if (!strcmp(key, "code")) return length == 8;
 	}
+	if (!strcmp(path, "/jtap") && !strcmp(key, "code")) return length == 8;
 	return true;
 }
 
@@ -96,6 +102,7 @@ static_assert(sizeof(route_uris) / sizeof(route_uris[0]) ==
 
 void register_api_routes(OTF::OpenThingsFramework& framework) {
 	framework.enableFormParameters(8192, max_duration_value, post_field_valid);
+	framework.on("/claim", server_claim, OTF::HTTP_POST);
 	char uri[10] = {'/', 0};
 	for (size_t index = 0; index < sizeof(route_handlers) / sizeof(route_handlers[0]); index++) {
 #if defined(ARDUINO)

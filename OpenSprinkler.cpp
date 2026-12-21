@@ -22,6 +22,7 @@
  */
 
 #include "OpenSprinkler.h"
+#include "services/ownership.h"
 #include "services/sensor_ports.h"
 #include "platform/sensor_input.h"
 
@@ -1751,8 +1752,12 @@ void OpenSprinkler::attribs_load() {
 
 /** verify if a string matches password */
 unsigned char OpenSprinkler::password_verify(const char *pw) {
-	if (!pw || !*pw) return 0;
+	if (ownership::pending() || !pw || !*pw || ownership::reserved_password(pw)) return 0;
 	return (file_cmp_block(SOPTS_FILENAME, pw, SOPT_PASSWORD*MAX_SOPTS_SIZE)==0) ? 1 : 0;
+}
+
+bool OpenSprinkler::password_authorized(const char *pw) {
+	return !ownership::pending() && (iopts[IOPT_IGNORE_PASSWORD] || password_verify(pw));
 }
 
 // ==================
@@ -2222,8 +2227,14 @@ void OpenSprinkler::factory_reset() {
 		file_write_block(SOPTS_FILENAME, tmp_buffer, (uint32_t)MAX_SOPTS_SIZE*i, MAX_SOPTS_SIZE);
 	}
 	for(int i=0; i<NUM_SOPTS; i++) {
+#ifdef OS_FIRST_USE_PASSWORD
+		if (i == SOPT_PASSWORD) continue;
+#endif
 		sopt_save(i, sopts[i]);
 	}
+#ifdef OS_FIRST_USE_PASSWORD
+	const bool credential_saved = ownership::reset_password();
+#endif
 
 	// 2. write default station data
 	StationData *pdata=(StationData*)tmp_buffer;
@@ -2267,6 +2278,9 @@ void OpenSprinkler::factory_reset() {
 	remove_file(STATION_EXTRA_FILENAME);
 
 	// 5. write 'done' file
+#ifdef OS_FIRST_USE_PASSWORD
+	if (!credential_saved) return;
+#endif
 	file_write_byte(DONE_FILENAME, 0, 1);
 }
 
@@ -2345,6 +2359,7 @@ void OpenSprinkler::options_setup() {
 		attribs_load();
 	}
 
+	ownership::initialize();
 #if defined(ARDUINO)	// handle buttons
 	unsigned char button = button_read(BUTTON_WAIT_NONE);
 
@@ -2357,6 +2372,27 @@ void OpenSprinkler::options_setup() {
 			pre_factory_reset();
 			reboot_dev(REBOOT_CAUSE_RESET);
 		}
+#ifdef OS_FIRST_USE_PASSWORD
+		else {
+			// B1 is a separate confirmation after leaving the factory-reset menu.
+			lcd_print_line_clear_pgm(PSTR("Reset password?"), 0);
+			lcd_print_line_clear_pgm(PSTR("B1:Yes B3:No"), 1);
+			const uint32_t started = millis();
+			while (uint32_t(millis() - started) < 10000) {
+				button = button_read(BUTTON_WAIT_NONE);
+				if (!(button & BUTTON_FLAG_DOWN)) continue;
+				if ((button & BUTTON_MASK) == BUTTON_1) {
+					if (ownership::reset_password()) reboot_dev(REBOOT_CAUSE_BUTTON);
+					else {
+						lcd_print_line_clear_pgm(PSTR("Reset failed"), 0);
+						delay(DISPLAY_MSG_MS);
+					}
+					break;
+				}
+				if ((button & BUTTON_MASK) == BUTTON_3) break;
+			}
+		}
+#endif
 		break;
 
 	case BUTTON_2:
@@ -3294,6 +3330,7 @@ void OpenSprinkler::ui_set_options(int oid)
 
 		switch (button & BUTTON_MASK) {
 		case BUTTON_1:
+			if (i == IOPT_IGNORE_PASSWORD) break;
 			if (i==IOPT_FW_VERSION || i==IOPT_HW_VERSION || i==IOPT_FW_MINOR ||
 					i==IOPT_HTTPPORT_0 || i==IOPT_HTTPPORT_1 ||
 					i==IOPT_PULSE_RATE_0 || i==IOPT_PULSE_RATE_1 ||

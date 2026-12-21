@@ -89,6 +89,12 @@ test-api: test-hostname test-board-profiles test-hardware-detection test-storage
 	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DWEATHER_RESPONSE_TEST_MAX_AGE_MS=2000 -DOS_TEST_NOTIFICATIONS -DOS_TEST_CLOCK -DOS_TEST_AUTH"
 	python3 tests/api_contract.py --port $(TEST_HTTP_PORT) --check-auth
 
+.PHONY: test-first-use-factory
+test-first-use-factory:
+	$(MAKE) clean
+	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DOS_TEST_AUTH -DOS_FIRST_USE_PASSWORD"
+	python3 tests/first_use_factory.py --port $(TEST_HTTP_PORT)
+
 .PHONY: test-cycle-soak test-runtime-queue test-station-extra
 .PHONY: test-cycle-scheduler
 APP_SOURCE ?= ../OpenSprinkler-App

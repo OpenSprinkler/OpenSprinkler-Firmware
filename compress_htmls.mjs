@@ -47,7 +47,12 @@ async function main() {
   let totalGz   = 0;
   const items = [];
   let headerBody = `#pragma once
+#if defined(ARDUINO)
 #include <Arduino.h>
+#else
+#include <cstddef>
+#include <cstdint>
+#endif
 
 typedef struct {
   const char* path;

@@ -104,12 +104,8 @@ uint8_t dispatch_mqtt_command(const uint8_t* payload, size_t length) {
 	// Parse only the query portion. This preserves legacy payloads without a
 	// '?' because their first parameter begins immediately after the command.
 	ParamSource params(payload + 2, length - 2);
-	if (!os.iopts[IOPT_IGNORE_PASSWORD]) {
-		if (!params.get(tmp_buffer, TMP_BUFFER_SIZE, PSTR("pw"), true) ||
-			!os.password_verify(tmp_buffer)) {
-			return HTML_UNAUTHORIZED;
-		}
-	}
+	const bool supplied = params.get(tmp_buffer, TMP_BUFFER_SIZE, PSTR("pw"), true);
+	if (!os.password_authorized(supplied ? tmp_buffer : nullptr)) return HTML_UNAUTHORIZED;
 
 	uint8_t result = HTML_PAGE_NOT_FOUND;
 	if (payload[0] == 'c') {

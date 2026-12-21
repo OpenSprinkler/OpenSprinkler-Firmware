@@ -25,6 +25,7 @@
 
 #include "types.h"
 #include "OpenSprinkler.h"
+#include "services/ownership.h"
 #include "core/bundle.h"
 #include "core/program.h"
 #include "platform/clock.h"
@@ -55,7 +56,11 @@
 	DNSServer *dns = NULL;
 	bool useEth = false;
 #else // header and defs for RPI/Linux
+	#include <cerrno>
 	#include <dirent.h>
+	#include <fcntl.h>
+	#include <getopt.h>
+	#include <sys/file.h>
 	#include <unistd.h>
 	bool useEth = false;
 #endif
@@ -220,7 +225,7 @@ void ui_state_machine() {
 	}
 
 	if (!os.button_timeout) {
-		os.lcd_set_brightness(0);
+		if (!ownership::pending() && !ownership::ap_code()[0]) os.lcd_set_brightness(0);
 		ui_state = UI_STATE_DEFAULT;  // also recover to default state
 	}
 
@@ -487,7 +492,7 @@ static void service_w5500_recovery();
 #endif
 
 #if defined(ARDUINO)
-void start_server_ap();
+bool start_server_ap();
 void start_server_client();
 #if defined(ESP8266)
 static Ticker reboot_ticker;
@@ -789,7 +794,13 @@ void do_loop()
 			connecting_timeout = 0;
 		} else if(os.get_wifi_mode()==OS_WIFI_MODE_AP) {
 			connecting_with_bssid = false;
-			start_server_ap();
+			static uint32_t ap_retry_at = 0;
+			if (ap_retry_at && int32_t(millis() - ap_retry_at) < 0) break;
+			if (!start_server_ap()) {
+				ap_retry_at = millis() + 5000;
+				break;
+			}
+			ap_retry_at = 0;
 			dns->setErrorReplyCode(DNSReplyCode::NoError);
 			dns->start(53, "*", WiFi.softAPIP());
 			os.state = OS_STATE_CONNECTED;
@@ -932,6 +943,7 @@ void do_loop()
 	}
 
 	firmware_update.loop();
+	ownership::poll_serial();
 	if (!firmware_update_display_active())
 		ui_state_machine();
 
@@ -974,8 +986,32 @@ void do_loop()
 		if (os.button_timeout) os.button_timeout--;
 
 #if defined(USE_DISPLAY)
-		if (!ui_state && !firmware_update_display_active())
-			os.lcd_print_time(curr_time);  // print time
+		if (!ui_state && !firmware_update_display_active()) {
+			if (ownership::pending() || ownership::ap_code()[0]) {
+				os.lcd.setAutoDisplay(false);
+				os.lcd_print_line_clear_pgm(ownership::pending() ? PSTR("Set password") : PSTR("WiFi setup"), 0);
+				os.lcd.setCursor(0, 1);
+				os.lcd.print(F("Code: "));
+				os.lcd.print(ownership::pending() ? ownership::setup_code() : ownership::ap_code());
+				os.lcd.print(F("  "));
+				os.lcd.clear(2, 2);
+				os.lcd.setCursor(0, 2);
+#if defined(ARDUINO)
+				const IPAddress address = useEth ? eth.localIP() :
+					(os.get_wifi_mode() == OS_WIFI_MODE_AP ? WiFi.softAPIP() : WiFi.localIP());
+				if (address) os.lcd.print(address);
+				else os.lcd.print(F("Waiting for IP"));
+#else
+				route_t route = get_route();
+				in_addr_t ip = get_ip_address(route.iface);
+				char address[INET_ADDRSTRLEN];
+				if (ip && inet_ntop(AF_INET, &ip, address, sizeof(address))) os.lcd.print(address);
+				else os.lcd.print(F("Waiting for IP"));
+#endif
+				os.lcd.display();
+				os.lcd.setAutoDisplay(true);
+			} else os.lcd_print_time(curr_time);
+		}
 #endif
 
 		// ====== Check raindelay status ======
@@ -1185,7 +1221,7 @@ void do_loop()
 
 #if defined(USE_DISPLAY)
 		// process LCD display
-		if (!ui_state && !firmware_update_display_active()) {
+		if (!ui_state && !firmware_update_display_active() && !ownership::pending() && !ownership::ap_code()[0]) {
 			os.lcd_print_screen(ui_anim_chars[(uint32_t)curr_time%3]);
 		}
 #endif
@@ -1339,9 +1375,14 @@ int main(int argc, char *argv[]) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	printf("Starting OpenSprinkler\n");
 
+	bool reset_password = false;
+	static const option long_options[] = {{"reset-password", no_argument, nullptr, 'P'}, {nullptr, 0, nullptr, 0}};
 	int opt;
-	while(-1 != (opt = getopt(argc, argv, "d:"))) {
+	while(-1 != (opt = getopt_long(argc, argv, "d:", long_options, nullptr))) {
 		switch(opt) {
+		case 'P':
+			reset_password = true;
+			break;
 		case 'd':
 			set_data_dir(optarg);
 			break;
@@ -1349,6 +1390,29 @@ int main(int argc, char *argv[]) {
 			// ignore options we don't understand
 			break;
 		}
+	}
+	// Recovery is an offline operation on the same data directory. Lock the
+	// directory for the service lifetime so two (8) processes cannot race it.
+	int lock = open(get_data_dir(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
+		const int error = errno;
+		const bool busy = lock >= 0 && error == EWOULDBLOCK;
+		if (lock >= 0) close(lock);
+		lock = -1;
+		if (busy) {
+			fprintf(stderr, "OpenSprinkler data directory is in use; stop the running service first\n");
+			return 1;
+		}
+		fprintf(stderr, "Cannot lock OpenSprinkler data directory: %s%s\n", strerror(error),
+			reset_password ? "; password recovery refused" : "; continuing without a directory lock");
+		if (reset_password) return 1;
+	}
+	if (reset_password) {
+		const bool ok = file_exists(DONE_FILENAME) &&
+			file_read_byte(IOPTS_FILENAME, IOPT_FW_VERSION) == OS_FW_VERSION && ownership::reset_password();
+		printf("%s\n", ok ? "Password reset. Restart OpenSprinkler and read the setup code from its log." : "Password reset failed.");
+		close(lock);
+		return ok ? 0 : 1;
 	}
 
 	do_setup();

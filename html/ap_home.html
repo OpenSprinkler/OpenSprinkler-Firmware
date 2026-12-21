@@ -176,6 +176,10 @@
     </div>
 
     <div id='div_input'>
+        <div class="form-group" id="setupCodeGroup" hidden>
+            <label for="setupCode">Setup code</label>
+            <input type="text" id="setupCode" maxlength="8" autocapitalize="characters">
+        </div>
         <div class="form-group">
             <label for="ssid">SSID</label>
             <input type='text' id='ssid' oninput='selectedSsid=-1;clearAccessPoint()'>
@@ -211,13 +215,13 @@ function setConfigDisabled(disabled) {
   var controls=document.querySelectorAll('#div_input input,#div_input button');
   for(var i=0;i<controls.length;i++) controls[i].disabled=disabled;
 }
-var tci, ssids, selectedSsid=-1;
+var tci, ssids, selectedSsid=-1, protectedAP=false;
 function tryConnect() {
   var xhr=new XMLHttpRequest();
   xhr.onreadystatechange=function() {
     if(xhr.readyState==4 && xhr.status==200) {
     var jd=JSON.parse(xhr.responseText);
-    if(jd.ip==0) return;
+    if(!jd.ip) return;
     var ip=''+(jd.ip%256)+'.'+((jd.ip/256>>0)%256)+'.'+(((jd.ip/256>>0)/256>>0)%256)+'.'+(((jd.ip/256>>0)/256>>0)/256>>0);
     id('msg').innerHTML='<b><font color=green>Connected! Device IP: '+ip+'</font></b><br>Device is rebooting. Switch back to<br>the above WiFi network, and then<br>click the button below to redirect.'
     id('butt').innerHTML='Go to '+ip;id('butt').disabled=false;
@@ -225,7 +229,8 @@ function tryConnect() {
     clearInterval(tci);
     }
   }
-  xhr.open('GET', 'jtap', true); xhr.send();
+  if(protectedAP){xhr.open('POST','jtap',true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');xhr.send('code='+encodeURIComponent(id('setupCode').value.toUpperCase()));}
+  else {xhr.open('GET', 'jtap', true); xhr.send();}
 }
 function sf() {
   id('msg').innerHTML='';
@@ -243,12 +248,13 @@ function sf() {
       id('butt').disabled=false;
     }
   };
-  var comm='ccap?ssid='+encodeURIComponent(id('ssid').value)+'&pass='+encodeURIComponent(id('pass').value);
+  var comm='ssid='+encodeURIComponent(id('ssid').value)+'&pass='+encodeURIComponent(id('pass').value);
+  if(protectedAP){if(id('setupCode').value.length!==8){alert('Enter the setup code.');return;}comm+='&code='+encodeURIComponent(id('setupCode').value.toUpperCase());}
   if(id('bssid').value.length>0) {
     if(id('channel').value.length>0) comm+='&extra='+encodeURIComponent(id('bssid').value+'@'+id('channel').value);
     else comm+='&extra='+encodeURIComponent(id('bssid').value+'@0');
   }
-  xhr.open('POST', comm, true); xhr.send();
+  xhr.open('POST', 'ccap', true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');xhr.send(comm);
   setConfigDisabled(true);
   id('butt').disabled=true;
 }
@@ -259,6 +265,7 @@ function loadSSIDs() {
     if(xhr.readyState==4 && xhr.status==200) {
       var jd=JSON.parse(xhr.responseText), i;
       if(typeof jd.scanned !== 'object') return;
+      protectedAP=jd.protected===1;id('setupCodeGroup').hidden=!protectedAP;
       ssids = jd.scanned;
       ssids.sort((a,b) => {return b[2]-a[2];}); // sort by signal strength
       var tableBody = document.querySelector("#rd tbody");
@@ -274,10 +281,14 @@ function loadSSIDs() {
         var cell2 = row.insertCell(1);
         var cell3 = row.insertCell(2);
         var cell4 = row.insertCell(3);
-        cell1.innerHTML = "<label style='display:flex; align-items:center; font-weight:normal; margin:0;'><input name='ssids' onclick=sel("+i+") type='radio' style='margin-right: 8px;'>" + truncateStr(ssids[i][0],15) + "</label>";
-        cell2.innerHTML = ssids[i][1];
-        cell3.innerHTML = ssids[i][2] + " dBm (" + strength + ")";
-        cell4.innerHTML = ssids[i][3];
+        var label=document.createElement('label'),radio=document.createElement('input');
+        label.style.cssText='display:flex;align-items:center;font-weight:normal;margin:0';
+        radio.name='ssids';radio.type='radio';radio.style.marginRight='8px';
+        radio.addEventListener('click',((index)=>()=>sel(index))(i));
+        label.append(radio,document.createTextNode(truncateStr(ssids[i][0],15)));cell1.append(label);
+        cell2.textContent = ssids[i][1];
+        cell3.textContent = ssids[i][2] + " dBm (" + strength + ")";
+        cell4.textContent = ssids[i][3];
       }
     };
   }

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8">
+<title>OpenSprinkler setup</title>
+<style>
+body{font:16px system-ui,sans-serif;margin:0;padding:24px;background:#f6f7fb;color:#172033}
+main{max-width:420px;margin:32px auto;padding:24px;background:#fff;border:1px solid #d8dee8;border-radius:8px}
+h1{font-size:23px;margin:0 0 16px}p{line-height:1.5}label{display:block;font-weight:600;margin-top:16px}
+input,button{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #aab4c4;border-radius:5px;margin-top:6px}
+button{background:#2563eb;color:#fff;border:0;font-weight:600;margin-top:24px;cursor:pointer}button:disabled{opacity:.6}
+#message{min-height:1.5em;color:#a12622}
+@media(prefers-color-scheme:dark){body{background:#101827;color:#e5edf8}main{background:#1c2738;border-color:#405069}input{color:inherit;background:#101827}#message{color:#ffaca5}}
+</style>
+</head>
+<body><main>
+<h1>Set your OpenSprinkler password</h1>
+<p>Enter the setup code shown on the controller display or in the local service log.</p>
+<form id="claim" autocomplete="off">
+<label for="code">Setup code</label><input id="code" name="code" maxlength="8" minlength="8" autocapitalize="characters" required>
+<label for="npw">New password</label><input type="password" id="npw" name="npw" minlength="10" maxlength="64" autocomplete="new-password" required>
+<label for="cpw">Confirm password</label><input type="password" id="cpw" name="cpw" minlength="10" maxlength="64" autocomplete="new-password" required>
+<p>Use 10 to 64 printable ASCII characters, without leading or trailing spaces.</p>
+<button id="submit" type="submit">Set password</button>
+<p id="message" role="status" aria-live="polite"></p>
+</form>
+</main>
+<script>
+const form=document.getElementById('claim'),message=document.getElementById('message'),button=document.getElementById('submit');
+form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const data=new URLSearchParams(new FormData(form));
+  if(data.get('npw')!==data.get('cpw')){message.textContent='Passwords do not match.';return;}
+  data.set('code',data.get('code').toUpperCase());
+  button.disabled=true;message.textContent='';
+  try{
+    const response=await fetch('/claim',{method:'POST',body:data});
+    const result=await response.json();
+    if(result.result===1){form.reset();location.replace('/');return;}
+    message.textContent=result.result===2?'Setup code incorrect or retry too soon.':result.result===17?'Password does not meet the requirements.':result.result===3?'Passwords do not match.':'Unable to save password. Try again.';
+  }catch(error){message.textContent='Connection interrupted. Reload the page to check whether setup completed.';}
+  button.disabled=false;
+});
+</script>
+</body></html>

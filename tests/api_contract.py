@@ -2,11 +2,15 @@
 """Smoke-test the public JSON contract against a fresh Demo instance."""
 
 import argparse
+import gzip
+import hashlib
 import http.server
 import json
 import socket
+import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +22,7 @@ from pathlib import Path
 
 PASSWORD_HASH = "a6d82bced638de3def1e9bbb4983225c"
 MAX_SOPTS_SIZE = 320
+IOPT_IGNORE_PASSWORD = 25
 SOPT_WEATHER_URL = 3
 
 
@@ -30,12 +35,14 @@ def require_keys(name, value, keys):
 
 
 class DemoServer:
-    def __init__(self, binary, port):
+    def __init__(self, binary, port, seed=None, env=None):
         self.binary = binary
         self.port = port
         self.temp_dir = None
         self.log_file = None
         self.process = None
+        self.seed = seed
+        self.env = env
 
     def __enter__(self):
         with socket.socket() as sock:
@@ -43,12 +50,15 @@ class DemoServer:
                 raise RuntimeError(f"port {self.port} is already in use")
 
         self.temp_dir = tempfile.TemporaryDirectory(prefix="opensprinkler-api-")
+        if self.seed:
+            shutil.copytree(self.seed, self.temp_dir.name, dirs_exist_ok=True)
         log_path = Path(self.temp_dir.name) / "server.log"
         self.log_file = log_path.open("w+")
         self.process = subprocess.Popen(
             [str(self.binary), "-d", self.temp_dir.name],
             stdout=self.log_file,
             stderr=subprocess.STDOUT,
+            env=self.env,
         )
 
         deadline = time.monotonic() + 10
@@ -430,6 +440,112 @@ def check_password_discovery(server):
     finally:
         server.set_string_option(0, PASSWORD_HASH)
     print("PASS unauthenticated discovery preserves legacy wrong-password reply")
+
+
+def check_ownership(binary, port):
+    with tempfile.TemporaryDirectory(prefix="opensprinkler-ownership-") as directory:
+        seed = Path(directory)
+        with DemoServer(binary, port) as server:
+            shutil.copytree(server.temp_dir.name, seed, dirs_exist_ok=True)
+        # Simulate an upgraded controller with a previously enabled bypass.
+        options = seed / "iopts.dat"
+        with options.open("r+b") as f:
+            f.seek(IOPT_IGNORE_PASSWORD)
+            f.write(b"\x01")
+        with DemoServer(binary, port, seed) as server:
+            assert server.get_json("jo", {"pw": "bad"})["ipas"] == 1
+            assert server.get_json("co", {"ipas": 0})["result"] == 1
+            assert server.get_json("co", {"ipas": 1, "wl": 87})["result"] == 1
+            saved = server.get_json("jo")
+            assert saved["ipas"] == 0 and saved["wl"] == 87
+        # Pending state must override even a stale stored bypass.
+        marker = "!pending:" + "d" * 32
+        with (seed / "sopts.dat").open("r+b") as f:
+            f.write(marker.encode() + b"\0")
+        with DemoServer(binary, port, seed) as server:
+            version = server.get_json("jo")["fwv"]
+            assert server.get_json("jo") == {"fwv": version}
+            for password in ("", marker, "bad"):
+                assert server.get_json("jo", {"pw": password}) == {"fwv": version}
+            assert server.get_json("co", {"ipas": 1})["result"] == 2
+            assert server.get_json("db")["result"] == 2
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/jo") as response:
+                assert json.load(response) == {"fwv": version, "post": 1, "password_required": 1}
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as response:
+                page = gzip.decompress(response.read())
+                assert b"Set your OpenSprinkler password" in page
+            log = (Path(server.temp_dir.name) / "server.log").read_text()
+            code = next(line.split(": ", 1)[1] for line in log.splitlines()
+                        if line.startswith("OpenSprinkler setup code: "))
+            assert len(code) == 8 and code.encode() not in page
+            password = "test password 123!"
+
+            def claim(payload):
+                data = urllib.parse.urlencode(payload).encode()
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/claim", data=data) as response:
+                    return json.load(response)["result"]
+
+            assert claim({"code": "00000000", "npw": password, "cpw": password}) == 2
+            assert claim({"code": code, "npw": password, "cpw": password}) == 2
+            time.sleep(1.1)
+            assert claim({"code": code, "npw": "short", "cpw": "short"}) == 17
+            time.sleep(1.1)
+            assert claim({"code": code, "npw": password, "cpw": "different123"}) == 3
+            time.sleep(1.1)
+            assert claim({"code": code, "npw": password, "cpw": password}) == 1
+            assert claim({"code": code, "npw": password, "cpw": password}) == 2
+            digest = hashlib.md5(password.encode()).hexdigest()
+            assert server.get_json("jo", {"pw": digest})["ipas"] == 0
+            assert server.get_json("jo") == {"fwv": version}
+            assert server.get_json("sp", {"pw": digest, "npw": marker, "cpw": marker})["result"] == 17
+            assert server.get_json("cp", {"pw": digest, "pid": -1, "name": "Recovery fixture",
+                                         "v": "[0,127,0,[360,0,0,0],[60,0,0,0,0,0,0,0]]"})["result"] == 1
+            # A local recovery command must not race the active service.
+            blocked = subprocess.run([str(binary), "-d", server.temp_dir.name, "--reset-password"],
+                                     capture_output=True, timeout=5)
+            assert blocked.returncode != 0
+            shutil.copytree(server.temp_dir.name, seed, dirs_exist_ok=True)
+        with DemoServer(binary, port, seed) as server:
+            assert server.get_json("jo", {"pw": digest})["ipas"] == 0
+            assert server.get_json("jo") == {"fwv": version}
+        # Offline recovery keeps other settings and stored programs intact.
+        before = (seed / "sopts.dat").read_bytes()[MAX_SOPTS_SIZE:]
+        programs = (seed / "prog.dat").read_bytes()
+        reset = subprocess.run([str(binary), "-d", str(seed), "--reset-password"],
+                               capture_output=True, timeout=5)
+        assert reset.returncode == 0, reset.stderr
+        assert (seed / "sopts.dat").read_bytes()[MAX_SOPTS_SIZE:] == before
+        assert (seed / "prog.dat").read_bytes() == programs
+        with DemoServer(binary, port, seed) as server:
+            assert server.get_json("jo", {"pw": digest}) == {"fwv": version}
+            assert (Path(server.temp_dir.name) / "sopts.dat").stat().st_mode & 0o777 == 0o600
+            log = (Path(server.temp_dir.name) / "server.log").read_text()
+            assert "OpenSprinkler setup code: " in log and f"OpenSprinkler setup code: {code}" not in log
+        print("PASS first-use claim, persistent password and one-way Ignore Password")
+
+
+def check_unsupported_lock(binary, port):
+    if not sys.platform.startswith("linux"):
+        return
+    import os
+    # Simulate a filesystem without advisory locks without needing a mount
+    # or changing the real host's filesystem configuration.
+    with tempfile.TemporaryDirectory(prefix="opensprinkler-lock-") as directory:
+        library = Path(directory) / "no-lock.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", str(library)],
+                       input=b"#include <errno.h>\nint flock(int fd, int op) { errno = ENOLCK; return -1; }\n",
+                       check=True)
+        env = dict(os.environ, LD_PRELOAD=str(library))
+        with DemoServer(binary, port, env=env) as server:
+            assert server.get_json("jo")["ipas"] == 0
+            log = (Path(server.temp_dir.name) / "server.log").read_text()
+            assert "continuing without a directory lock" in log
+            before = (Path(server.temp_dir.name) / "sopts.dat").read_bytes()
+            refused = subprocess.run([str(binary), "-d", server.temp_dir.name, "--reset-password"],
+                                     env=env, capture_output=True, timeout=5)
+            assert refused.returncode != 0 and b"password recovery refused" in refused.stderr
+            assert (Path(server.temp_dir.name) / "sopts.dat").read_bytes() == before
+    print("PASS unsupported directory lock permits service, refuses offline recovery")
 
 
 def check_nested_option_encodings(server):
@@ -1336,6 +1452,8 @@ def main():
     if args.check_auth:
         with DemoServer(binary, args.port) as server:
             check_password_discovery(server)
+        check_ownership(binary, args.port)
+        check_unsupported_lock(binary, args.port)
     with DemoServer(binary, args.port) as server:
         check_scoped_file_reads(server)
     with DemoServer(binary, args.port) as server:

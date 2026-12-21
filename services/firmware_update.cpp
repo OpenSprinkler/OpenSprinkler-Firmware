@@ -183,8 +183,7 @@ void FirmwareUpdateService::make_token(char token_out[17]) {
 }
 
 bool FirmwareUpdateService::authenticate(const char *password) const {
-	return os.iopts[IOPT_IGNORE_PASSWORD] ||
-		(password && os.password_verify(password));
+	return os.password_authorized(password);
 }
 
 bool FirmwareUpdateService::token_valid(const char *token) const {

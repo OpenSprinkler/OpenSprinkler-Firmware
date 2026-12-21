@@ -167,7 +167,8 @@ os_file_type file_open(const char* filename, FileOpenMode mode) {
 	case FileOpenMode::Read:
 		return fopen(full_file, "rb");
 	case FileOpenMode::ReadWrite: {
-		int descriptor = open(full_file, O_RDWR | O_CREAT, 0644);
+		int descriptor = open(full_file, O_RDWR | O_CREAT,
+			strcmp(filename, SOPTS_FILENAME) == 0 ? 0600 : 0644);
 		if (descriptor == -1) return nullptr;
 		FILE* file = fdopen(descriptor, "rb+");
 		if (!file) close(descriptor);

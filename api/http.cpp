@@ -1,4 +1,5 @@
 #include "http.h"
+#include "services/ownership.h"
 
 #include "../OpenSprinkler.h"
 
@@ -160,11 +161,10 @@ void otf_send_result(const OTF::Request& request, OTF::Response& response,
 bool process_password(const OTF::Request& request, OTF::Response& response,
 	bool firmware_version_on_failure) {
 #if defined(DEMO) && !defined(OS_TEST_AUTH)
-	return true;
+	if (!ownership::pending()) return true;
 #endif
-	if (os.iopts[IOPT_IGNORE_PASSWORD]) return true;
 	const char* password = request.getQueryParameter("pw");
-	if (password && os.password_verify(password)) return true;
+	if (os.password_authorized(password)) return true;
 
 	if (firmware_version_on_failure) {
 		print_header(request, response);
@@ -173,7 +173,10 @@ bool process_password(const OTF::Request& request, OTF::Response& response,
 		// Legacy clients identify a failed login by the single fwv field.
 		// Capability discovery is only for a request without a credential.
 		bfill.emit_p(PSTR("{\"$S\":$D"), tmp_buffer, os.iopts[0]);
-		if (!password) bfill.emit_p(PSTR(",\"post\":1"));
+		if (!password) {
+			bfill.emit_p(PSTR(",\"post\":1"));
+			if (ownership::pending()) bfill.emit_p(PSTR(",\"password_required\":1"));
+		}
 		bfill.emit_p(PSTR("}"));
 	} else {
 		otf_send_result(request, response, HTML_UNAUTHORIZED);

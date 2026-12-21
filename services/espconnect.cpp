@@ -51,8 +51,8 @@ String scan_network() {
 	return json;
 }
 
-void start_network_ap(const char *ssid, const char *pass) {
-	if(!ssid) return;
+bool start_network_ap(const char *ssid, const char *pass) {
+	if(!ssid) return false;
 	WiFi.mode(WIFI_AP_STA); // start in AP_STA mode
 	hostname_apply_wifi();
 	#if defined(ESP32)
@@ -61,8 +61,7 @@ void start_network_ap(const char *ssid, const char *pass) {
 	#else
 	WiFi.disconnect();	// disconnect from router
 	#endif
-	if(pass) WiFi.softAP(ssid, pass);
-	else WiFi.softAP(ssid);
+	return pass ? WiFi.softAP(ssid, pass) : WiFi.softAP(ssid);
 }
 
 void start_network_sta_with_ap(const char *ssid, const char *pass, int32_t channel, const unsigned char *bssid) {

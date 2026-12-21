@@ -399,6 +399,7 @@ public:
 	static String sopt_load(unsigned char oid);
 	static void populate_master();
 	static unsigned char password_verify(const char *pw);  // verify password
+	static bool password_authorized(const char *pw);
 
 	// -- controller operation
 	static bool enable();   // enable controller operation

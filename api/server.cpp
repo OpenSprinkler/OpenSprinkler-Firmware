@@ -43,6 +43,10 @@
 #include "api/commands.h"
 #include "platform/tls_heap_probe.h"
 #include "platform/hostname.h"
+#include "services/ownership.h"
+#if !defined(ARDUINO)
+#include "html/htmls.h"
+#endif
 #include <new>
 
 // External variables defined in main ion file
@@ -90,6 +94,34 @@ static const char htmlReturnHome[] PROGMEM =
 	"<script>window.location=\"/\";</script>\n"
 ;
 
+static bool show_claim_page(OTF_PARAMS_DEF) {
+	if (!ownership::pending()) return false;
+	if (req.isCloudRequest()) {
+		otf_send_result(OTF_PARAMS, HTML_NOT_PERMITTED);
+		return true;
+	}
+	print_header_compressed_html(OTF_PARAMS, claim_html_gz_len);
+#if defined(ARDUINO)
+	res.writeBodyData((const __FlashStringHelper *)claim_html_gz, claim_html_gz_len);
+#else
+	res.writeBodyData(reinterpret_cast<const char *>(claim_html_gz), claim_html_gz_len);
+#endif
+	return true;
+}
+
+void server_claim(OTF_PARAMS_DEF) {
+	if (req.isCloudRequest() || !req.getBodyLength()) handle_return(HTML_NOT_PERMITTED);
+	using ownership::ClaimResult;
+	switch (ownership::claim(req.getQueryParameter("code"), req.getQueryParameter("npw"),
+		req.getQueryParameter("cpw"))) {
+	case ClaimResult::Success: handle_return(HTML_SUCCESS);
+	case ClaimResult::Denied: handle_return(HTML_UNAUTHORIZED);
+	case ClaimResult::Invalid: handle_return(HTML_DATA_OUTOFBOUND);
+	case ClaimResult::Mismatch: handle_return(HTML_MISMATCH);
+	case ClaimResult::StorageError: handle_return(HTML_INTERNAL_ERROR);
+	}
+}
+
 #if !defined(ARDUINO)
 string two_digits(uint8_t x) {
 	return std::to_string(x);
@@ -135,6 +167,7 @@ static String scanned_ssids;
 
 void on_ap_home(OTF_PARAMS_DEF) {
 	if(os.get_wifi_mode()!=OS_WIFI_MODE_AP) return;
+	if (show_claim_page(OTF_PARAMS)) return;
 	print_header_compressed_html(OTF_PARAMS, ap_home_html_gz_len);
 	//res.writeBodyChunk((char *) "%s", ap_home_html_gz);
 	res.writeBodyData((const __FlashStringHelper*)ap_home_html_gz, ap_home_html_gz_len);
@@ -142,12 +175,16 @@ void on_ap_home(OTF_PARAMS_DEF) {
 
 void on_ap_scan(OTF_PARAMS_DEF) {
 	if(os.get_wifi_mode()!=OS_WIFI_MODE_AP) return;
+	if (ownership::pending() || req.isCloudRequest()) handle_return(HTML_NOT_PERMITTED);
 	print_header(OTF_PARAMS, CT_JSON, scanned_ssids.length());
 	res.writeBodyChunk((char *)"%s",scanned_ssids.c_str());
 }
 
 void on_ap_change_config(OTF_PARAMS_DEF) {
 	if(os.get_wifi_mode()!=OS_WIFI_MODE_AP) return;
+	if (ownership::pending() || req.isCloudRequest()) handle_return(HTML_NOT_PERMITTED);
+	if (!ownership::ap_authorized(req.getBodyLength() ? req.getQueryParameter("code") : nullptr))
+		handle_return(HTML_UNAUTHORIZED);
 	char *ssid = req.getQueryParameter("ssid");
 	if(ssid!=NULL&&strlen(ssid)!=0) {
 		bool storage_ok = true;
@@ -193,6 +230,9 @@ void reboot_in(uint32_t ms);
 
 void on_ap_try_connect(OTF_PARAMS_DEF) {
 	if(os.get_wifi_mode()!=OS_WIFI_MODE_AP) return;
+	if (ownership::pending() || req.isCloudRequest()) handle_return(HTML_NOT_PERMITTED);
+	if (!ownership::ap_authorized(req.getBodyLength() ? req.getQueryParameter("code") : nullptr))
+		handle_return(HTML_UNAUTHORIZED);
 	String json = "{";
 	json += F("\"ip\":");
 	json += (WiFi.status() == WL_CONNECTED) ? (uint32_t)WiFi.localIP() : 0;
@@ -643,6 +683,7 @@ void server_json_program_adj(OTF_PARAMS_DEF) {
 
 /** Output script url form */
 void server_view_scripturl(OTF_PARAMS_DEF) {
+	if (ownership::pending()) handle_return(HTML_UNAUTHORIZED);
 	begin_response(res);
 	print_header(OTF_PARAMS, CT_HTML);
 	//bfill.emit_p(PSTR("<form name=of action=cu method=get><table cellspacing=12><tr><td><b>JavaScript</b>:</td><td><input type=text size=40 maxlength=$D value='$O' name=jsp></td></tr><tr><td>Default:</td><td>$S</td></tr><tr><td><b>Weather</b>:</td><td><input type=text size=40 maxlength=$D value='$O' name=wsp></td></tr><tr><td>Default:</td><td>$S</td></tr><tr><td><b>Password</b>:</td><td><input type=password size=32 name=pw> <input type=submit value=Submit></td></tr></table></form><script src=https://ui.opensprinkler.com/js/hasher.js></script>"),
@@ -833,6 +874,7 @@ void server_json_controller(OTF_PARAMS_DEF) {
 /** Output homepage */
 void server_home(OTF_PARAMS_DEF)
 {
+	if (show_claim_page(OTF_PARAMS)) return;
 	begin_response(res);
 	print_header(OTF_PARAMS, CT_HTML);
 	bfill.emit_p(PSTR("<!DOCTYPE html><html><head>$F</head><body><script>"), htmlMobileHeader);
@@ -1038,6 +1080,7 @@ void server_change_options(OTF_PARAMS_DEF)
 				v/=10;
 			}
 			if (v>=0 && v<=max_value) {
+				if (oid == IOPT_IGNORE_PASSWORD && !prev_value && v) continue;
 				os.iopts[oid] = v;
 			} else {
 				err = 1;
@@ -1206,14 +1249,14 @@ void server_change_options(OTF_PARAMS_DEF)
  * cpw: confirm new password
  */
 void server_change_password(OTF_PARAMS_DEF) {
-#if defined(DEMO)
+	if(!process_password(OTF_PARAMS)) return;
+#if defined(DEMO) && !defined(OS_TEST_AUTH)
 	handle_return(HTML_SUCCESS);  // do not allow chnaging password for demo
 	return;
 #endif
 
-	if(!process_password(OTF_PARAMS)) return;
-
 	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("npw"), true)) {
+		if (!tmp_buffer[0] || ownership::reserved_password(tmp_buffer)) handle_return(HTML_DATA_OUTOFBOUND);
 		const int pwBufferSize = TMP_BUFFER_SIZE/2;
 		char *tbuf2 = tmp_buffer + pwBufferSize;	// use the second half of tmp_buffer
 		if (findKeyVal(FKV_SOURCE, tbuf2, pwBufferSize, PSTR("cpw"), true) && strncmp(tmp_buffer, tbuf2, pwBufferSize) == 0) {
@@ -2779,6 +2822,7 @@ static void emit_ethernet_health() {
 #endif
 
 void server_json_debug(OTF_PARAMS_DEF) {
+	if (ownership::pending()) handle_return(HTML_UNAUTHORIZED);
 	begin_response(res);
 	print_header(OTF_PARAMS);
 	#if defined(ARDUINO)
@@ -3032,6 +3076,7 @@ void server_fill_files(OTF_PARAMS_DEF) {
 // handle Ethernet request
 #if defined(ARDUINO)
 void on_firmware_update(OTF_PARAMS_DEF) {
+	if (ownership::pending()) handle_return(HTML_NOT_PERMITTED);
 	if(req.isCloudRequest()) {
 		otf_send_result(OTF_PARAMS, HTML_NOT_PERMITTED, "fw update");
 		return;
@@ -3111,6 +3156,10 @@ static bool updater_body_authorized(bool multipart, size_t length) {
 }
 
 void on_update_page() {
+	if (ownership::pending()) {
+		updater_send_refusal(401, "Set the controller password first");
+		return;
+	}
 	update_server->sendHeader("Content-Encoding", "gzip");
 	update_server->sendHeader("Cache-Control", "no-store");
 	update_server->send_P(200, PSTR("text/html"),
@@ -3338,12 +3387,21 @@ void start_server_client() {
 	}
 }
 
-void start_server_ap() {
-	if(!otf) return;
+bool start_server_ap() {
+	if(!otf) return false;
 
 	scanned_ssids = scan_network();
 	String ap_ssid = get_ap_ssid();
-	start_network_ap(ap_ssid.c_str(), NULL);
+	bool protected_ap = ownership::pending();
+#ifdef OS_FIRST_USE_PASSWORD
+	protected_ap = true;
+#endif
+	if (protected_ap && !ownership::begin_ap_session()) return false;
+	if (!start_network_ap(ap_ssid.c_str(), protected_ap ? ownership::ap_code() : nullptr)) return false;
+	if (protected_ap && scanned_ssids.endsWith("}")) {
+		scanned_ssids.remove(scanned_ssids.length()-1);
+		scanned_ssids += F(",\"protected\":1}");
+	}
 	delay(500);
 	otf->on("/", on_ap_home);
 	otf->on("/jsap", on_ap_scan);
@@ -3361,6 +3419,7 @@ void start_server_ap() {
 	os.lcd.print(ap_ssid);
 	os.lcd.setCursor(0, 2);
 	os.lcd.print(WiFi.softAPIP());
+	return true;
 }
 
 #endif

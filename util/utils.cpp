@@ -74,7 +74,7 @@ unsigned int detect_rpi_rev() {
 }
 
 route_t get_route() {
-	route_t route;
+	route_t route = {};
 	char iface[16];
 	uint32_t dst, gw, mask;
 	unsigned int flags, refcnt, use, metric, mtu, window, irtt;

@@ -38,7 +38,8 @@ enum {IOPT_IGNORE_PASSWORD,REBOOT_CAUSE_FWUPDATE};
 uint32_t now=0;int reboots=0,refs=0;
 uint32_t millis(){return now;}
 struct OpenSprinkler {
- bool iopts[2]={};bool password_verify(const char*p){return !strcmp(p,"password");}
+ bool iopts[2]={};bool password_verify(const char*p){return p && !strcmp(p,"password");}
+ bool password_authorized(const char*p){return iopts[IOPT_IGNORE_PASSWORD] || password_verify(p);}
  void reboot_dev(int){++reboots;}
 } os;
 struct HeapSelectDram {};

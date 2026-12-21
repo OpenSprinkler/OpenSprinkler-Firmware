@@ -15,6 +15,7 @@ void server_json_program_adj(const OTF::Request&, OTF::Response&);
 void server_change_options(const OTF::Request&, OTF::Response&);
 void server_json_options(const OTF::Request&, OTF::Response&);
 void server_change_password(const OTF::Request&, OTF::Response&);
+void server_claim(const OTF::Request&, OTF::Response&);
 void server_json_status(const OTF::Request&, OTF::Response&);
 void server_change_manual(const OTF::Request&, OTF::Response&);
 void server_change_stations(const OTF::Request&, OTF::Response&);
