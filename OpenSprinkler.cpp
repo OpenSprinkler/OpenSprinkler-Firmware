@@ -1751,6 +1751,7 @@ void OpenSprinkler::attribs_load() {
 
 /** verify if a string matches password */
 unsigned char OpenSprinkler::password_verify(const char *pw) {
+	if (!pw || !*pw) return 0;
 	return (file_cmp_block(SOPTS_FILENAME, pw, SOPT_PASSWORD*MAX_SOPTS_SIZE)==0) ? 1 : 0;
 }
 
@@ -2200,6 +2201,8 @@ void OpenSprinkler::load_iopt_defaults() {
 
 /** Factory reset */
 void OpenSprinkler::factory_reset() {
+	// An interrupted version-change reset must not leave an old completion marker.
+	remove_file(DONE_FILENAME);
 #if defined(ARDUINO)
 	lcd_print_line_clear_pgm(PSTR("Factory reset"), 0);
 	lcd_print_line_clear_pgm(PSTR("Please Wait..."), 1);

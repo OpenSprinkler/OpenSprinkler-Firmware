@@ -419,6 +419,16 @@ def check_password_discovery(server):
         assert read(endpoint, b"pw=bad") == {"fwv": version}
         assert read(endpoint, b"pw=") == {"fwv": version}
     assert read("/jo", f"pw={PASSWORD_HASH}".encode())["post"] == 1
+    # An interrupted reset or damaged password slot must not make an empty
+    # supplied password a valid credential.
+    server.set_string_option(0, "")
+    try:
+        for endpoint in ("/jo", "/ja"):
+            assert read(endpoint+"?pw=") == {"fwv": version}
+            assert read(endpoint, b"pw=") == {"fwv": version}
+            assert read(endpoint+"?pw="+PASSWORD_HASH) == {"fwv": version}
+    finally:
+        server.set_string_option(0, PASSWORD_HASH)
     print("PASS unauthenticated discovery preserves legacy wrong-password reply")
 
 
