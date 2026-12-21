@@ -57,13 +57,40 @@ struct Service {
 int result=0;
 void update_server_send_result(int n,const char* = nullptr){result=n;}
 void delay(int){}
+#ifdef OTF_ESP32_WSS
+bool cloud_pause_ready=true;
+int cloud_pause_calls=0;
+bool pause_cloud_for_update(){++cloud_pause_calls;return cloud_pause_ready;}
+#endif
 '''
 runner = r'''
 void reset(){server=Server{};firmware_update=Service{};result=0;
- firmware_upload_seen=firmware_upload_authorized=firmware_upload_failed=firmware_upload_auth_failed=firmware_upload_legacy=false;}
+ firmware_upload_seen=firmware_upload_authorized=firmware_upload_failed=firmware_upload_auth_failed=firmware_upload_legacy=false;
+#ifdef OTF_ESP32_WSS
+ cloud_pause_ready=true;cloud_pause_calls=0;
+#endif
+}
 void event(int status,bool verified=false){server.file.status=status;receive_firmware_upload(verified);}
 int main(){
  reset();on_update_check();assert(server.status==401 && firmware_update.begins==0);
+#ifdef OTF_ESP32_WSS
+ assert(cloud_pause_calls==0);
+ cloud_pause_ready=false;
+ server.args["pw"]="password";on_update_check();
+ assert(server.status==409 && cloud_pause_calls==1 && result==0 && firmware_update.begins==0);
+ cloud_pause_ready=true;on_update_check();
+ assert(result==1 && cloud_pause_calls==2 && firmware_update.begins==0);
+ reset();server.args["pw"]="password";firmware_update.state=FirmwareUpdatePhase::Uploading;
+ on_update_check();assert(server.status==409 && cloud_pause_calls==0);
+ reset();server.args["token"]="token";firmware_update.state=FirmwareUpdatePhase::Prepared;
+ cloud_pause_ready=false;on_update_check();
+ assert(server.status==409 && cloud_pause_calls==1 && firmware_update.token_valid("token"));
+ cloud_pause_ready=true;on_update_check();assert(result==1 && firmware_update.token_valid("token"));
+ // Keep the pre-body check as a second line of defense if the pause changes.
+ cloud_pause_ready=false;server.path="/update/upload";
+ assert(!updater_body_authorized(true,2048) && server.status==409 && firmware_update.begins==0);
+ reset();
+#endif
  server.args["pw"]="password";on_update_check();assert(result==1 && firmware_update.begins==0);
  firmware_update.state=FirmwareUpdatePhase::Success;on_update_check();assert(server.status==409);
  reset();server.args["token"]="token";firmware_update.state=FirmwareUpdatePhase::Prepared;
@@ -107,10 +134,13 @@ int main(){
 }
 '''
 with tempfile.TemporaryDirectory() as temp:
-    binary = Path(temp) / "admission"
-    subprocess.run(["g++", "-std=c++14", "-Wall", "-Wextra", "-Werror", "-x", "c++", "-", "-o", str(binary)],
-                   input=stub + admission + upload + runner, text=True, check=True)
-    subprocess.run([str(binary)], check=True)
+    for flags, name in (([], "standard"), (["-DOTF_ESP32_WSS"], "wss")):
+        binary = Path(temp) / ("admission-" + name)
+        subprocess.run(["g++", "-std=c++14", "-Wall", "-Wextra", "-Werror", *flags,
+                        "-x", "c++", "-", "-o", str(binary)],
+                       input=stub + admission + upload + runner, text=True, check=True)
+        subprocess.run([str(binary)], check=True)
+        print(f"PASS {name} updater admission")
 
 # Wiring checks complement the executable shared-reader and admission tests.
 for platform, filename in [("esp8266", "Parsing-impl.h"), ("esp32", "Parsing.cpp")]:

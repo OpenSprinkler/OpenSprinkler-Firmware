@@ -3121,8 +3121,18 @@ static const char *updater_access_message(int status) {
 
 void on_update_check() {
 	int status = updater_access_status(update_server->hasArg("token"));
-	if (status) updater_send_refusal(status, updater_access_message(status));
-	else update_server_send_result(HTML_SUCCESS);
+	if (status) {
+		updater_send_refusal(status, updater_access_message(status));
+		return;
+	}
+#ifdef OTF_ESP32_WSS
+	// Refuse before the browser sends a large body if TLS is still unwinding.
+	if (!pause_cloud_for_update()) {
+		updater_send_refusal(409, "Cloud connection is pausing; wait and retry the update");
+		return;
+	}
+#endif
+	update_server_send_result(HTML_SUCCESS);
 }
 
 static bool updater_body_authorized(bool multipart, size_t length) {
