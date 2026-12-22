@@ -70,6 +70,12 @@ test-ap-selection-page:
 test-wifi-setup: test-ap-selection-page
 	python3 tests/test_wifi_setup.py
 
+.PHONY: test-linux-wss
+test-linux-wss:
+	$(MAKE) clean
+	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DOS_TEST_AUTH -DOTF_LINUX_WSS"
+	python3 -B tests/linux_wss_smoke.py --port $(TEST_HTTP_PORT)
+
 .PHONY: test-api test-loop-stats test-client-id
 test-client-id:
 	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \

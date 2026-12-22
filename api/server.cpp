@@ -625,7 +625,7 @@ void server_json_options_main() {
 	unsigned char oid;
 	bool emitted = false;
 	for(oid=0;oid<NUM_IOPTS;oid++) {
-		#ifndef OTF_ESP32_WSS
+		#if !defined(OTF_ESP32_WSS) && !defined(OTF_LINUX_WSS)
 		if (oid == IOPT_OTC_WSS) continue;
 		#endif
 		#if !defined(ARDUINO) // do not send the following parameters for non-Arduino platforms
@@ -856,7 +856,7 @@ void server_json_controller_main(OTF_PARAMS_DEF) {
 #endif
 
 	bfill.emit_p(PSTR("\"otc\":{$O},\"otcs\":$D,"), SOPT_OTC_OPTS, otf->getCloudStatus());
-	#ifdef OTF_ESP32_WSS
+	#if defined(OTF_ESP32_WSS) || defined(OTF_LINUX_WSS)
 	bfill.emit_p(PSTR("\"otcwss\":$D,"), (int)os.otc.secure);
 	#endif
 
@@ -1157,7 +1157,7 @@ void server_change_options(OTF_PARAMS_DEF)
 	unsigned char prev_value;
 	unsigned char max_value;
 	for (unsigned char oid=0; oid<NUM_IOPTS; oid++) {
-		#ifndef OTF_ESP32_WSS
+		#if !defined(OTF_ESP32_WSS) && !defined(OTF_LINUX_WSS)
 		if (oid == IOPT_OTC_WSS) continue;
 		#endif
 

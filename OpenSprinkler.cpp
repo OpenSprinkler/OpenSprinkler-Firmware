@@ -709,6 +709,9 @@ void OpenSprinkler::reboot_dev(uint8_t cause) {
 #include "etherport.h"
 #include <sys/reboot.h>
 #include <stdlib.h>
+#ifdef OTF_LINUX_WSS
+#include <signal.h>
+#endif
 #include "platform/linux_mac.h"
 #include "util/utils.h"
 #include "api/server.h"
@@ -723,8 +726,15 @@ unsigned char OpenSprinkler::start_network() {
 	port = 80;
 #endif
 #endif
+	otc.secure = false;
 	if(otc.en>0 && otc.token.length()>=DEFAULT_OTC_TOKEN_LENGTH) {
-		otf = new OTF::OpenThingsFramework(port, otc.server.c_str(), otc.port, otc.token.c_str(), false, ether_buffer, ETHER_BUFFER_SIZE);
+#ifdef OTF_LINUX_WSS
+		otc.secure = iopts[IOPT_OTC_WSS] != 0;
+		// OpenSSL's socket BIO can raise SIGPIPE on an abruptly closed peer.
+		if (otc.secure) signal(SIGPIPE, SIG_IGN);
+#endif
+		const auto endpoint = otc_endpoint(otc.server.c_str(), otc.port, otc.secure);
+		otf = new OTF::OpenThingsFramework(port, endpoint.host, endpoint.port, otc.token.c_str(), otc.secure, ether_buffer, ETHER_BUFFER_SIZE);
 		DEBUG_PRINT(F("Started OTF with remote connection. Local port is: "));
 	} else {
 		otf = new OTF::OpenThingsFramework(port, ether_buffer, ETHER_BUFFER_SIZE);
@@ -2230,7 +2240,7 @@ void OpenSprinkler::factory_reset() {
 
 	// 1. populate iopts[] with factory defaults from iopt_defs[], then persist
 	load_iopt_defaults();
-#ifdef OTF_ESP32_WSS
+#if defined(OTF_ESP32_WSS) || defined(OTF_LINUX_WSS)
 	iopts[IOPT_OTC_WSS] = otc_wss_default(true, true);
 #endif
 	iopts_save();
@@ -3406,7 +3416,7 @@ void OpenSprinkler::ui_set_options(int oid)
 				if (i==IOPT_LATCH_ON_VOLTAGE && hw_type!=HW_TYPE_LATCH) i+= 2; // skip latch voltage defs for non-latch controllers
 				if (i==IOPT_TARGET_PD_VOLTAGE && !HAS_TARGET_PD_VOLTAGE(hw_rev, hw_type)) i++;
 				else if (lcd.type()==LCD_I2C && i==IOPT_LCD_CONTRAST) i+=3;
-				#ifndef OTF_ESP32_WSS
+				#if !defined(OTF_ESP32_WSS) && !defined(OTF_LINUX_WSS)
 #ifdef OS_WIFI_AP_SELECTION
 				if (i == IOPT_OTC_WSS) i = IOPT_WIFI_AP_SELECTION;
 #else

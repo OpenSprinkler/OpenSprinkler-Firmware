@@ -71,12 +71,12 @@ git submodule update --init --recursive --checkout
 
 if [ "$TARGET" == "demo" ]; then
 	echo "Installing required libraries..."
-	apt-get install -y libmosquitto-dev libssl-dev
+	apt-get install -y libmosquitto-dev libssl-dev ca-certificates
 else
 	echo "Installing required libraries..."
 	apt-get update
 	# Switched from libgpiod-dev to liblgpio-dev
-	apt-get install -y libmosquitto-dev libi2c-dev libssl-dev liblgpio-dev
+	apt-get install -y libmosquitto-dev libi2c-dev libssl-dev liblgpio-dev ca-certificates
     enable_i2c
 
 fi
