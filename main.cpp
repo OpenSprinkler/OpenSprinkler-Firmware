@@ -479,6 +479,7 @@ static void service_w5500_recovery();
 
 #if defined(ARDUINO)
 bool start_server_ap();
+void service_ap_setup();
 void start_server_client();
 #ifdef OS_WIFI_RECOVERY
 static void service_managed_wifi() {
@@ -869,7 +870,7 @@ void do_loop()
 		if(WiFi.getMode()!=WIFI_AP_STA) WiFi.mode(WIFI_AP_STA);
 		os.config_ip();
 		#endif
-		if(os.sopt_load(SOPT_STA_BSSID_CHL).length()>0 && os.wifi_channel<255) {
+		if(os.wifi_channel<255) {
 			start_network_sta_with_ap(os.wifi_ssid.c_str(), os.wifi_pass.c_str(), (int32_t)os.wifi_channel, os.wifi_bssid);
 		}
 		else
@@ -923,9 +924,10 @@ void do_loop()
 
 	case OS_STATE_CONNECTED:
 		if(os.get_wifi_mode() == OS_WIFI_MODE_AP) {
+			service_ap_setup();
 			dns->processNextRequest();
 			if(update_server) update_server->handleClient();
-			loop_otf();
+			loop_otf(false); // Test the LAN connection without opening the cloud tunnel.
 			connecting_timeout = 0;
 			if(os.get_wifi_mode()==OS_WIFI_MODE_STA) {
 				// already in STA mode, waiting to reboot

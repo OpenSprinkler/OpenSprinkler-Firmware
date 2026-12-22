@@ -114,7 +114,15 @@ void server_claim(OTF_PARAMS_DEF) {
 	using ownership::ClaimResult;
 	switch (ownership::claim(req.getQueryParameter("code"), req.getQueryParameter("npw"),
 		req.getQueryParameter("cpw"))) {
-	case ClaimResult::Success: handle_return(HTML_SUCCESS);
+	case ClaimResult::Success:
+#if defined(ARDUINO)
+		if (os.get_wifi_mode() == OS_WIFI_MODE_AP) {
+			print_header(OTF_PARAMS, CT_JSON);
+			res.writeBodyChunk((char *)"{\"result\":1,\"item\":\"\",\"ap\":1}");
+			return;
+		}
+#endif
+		handle_return(HTML_SUCCESS);
 	case ClaimResult::Denied: handle_return(HTML_UNAUTHORIZED);
 	case ClaimResult::Invalid: handle_return(HTML_DATA_OUTOFBOUND);
 	case ClaimResult::Mismatch: handle_return(HTML_MISMATCH);
@@ -164,6 +172,75 @@ String get_ap_ssid() {
 }
 
 static String scanned_ssids;
+static bool ap_scanning = false, ap_scan_disabled = false, ap_scan_failed = false;
+static uint32_t ap_scan_started = 0, ap_trial_started = 0;
+static bool ap_trial = false;
+static const char *ap_trial_error = "";
+static String ap_trial_extra;
+
+static bool ap_ip_ready() {
+	const auto ip = WiFi.localIP();
+	return WiFi.status() == WL_CONNECTED && ip && !(ip[0] == 169 && ip[1] == 254);
+}
+
+static void begin_ap_scan() {
+	scanned_ssids = String();
+	WiFi.setAutoReconnect(false);
+	WiFi.disconnect(false, false);
+	ap_scan_started = millis();
+	ap_scanning = true;
+	ap_scan_failed = false;
+	WiFi.scanNetworks(true);
+}
+
+void service_ap_setup() {
+	const uint32_t now = millis();
+	if (ap_scanning) {
+		const int count = WiFi.scanComplete();
+		if (count != WIFI_SCAN_RUNNING || uint32_t(now - ap_scan_started) >= 15000) {
+			ap_scan_failed = count < 0;
+			if (count == WIFI_SCAN_RUNNING) {
+				// Keep the setup AP running; reset only the station interface.
+				WiFi.mode(WIFI_AP);
+				WiFi.mode(WIFI_AP_STA);
+				hostname_apply_wifi();
+				WiFi.setAutoReconnect(false);
+				WiFi.disconnect(false, false);
+				ap_scan_disabled = true;
+			}
+			scanned_ssids = scan_network_results(count);
+			ap_scanning = false;
+		}
+	}
+	if (ap_scan_disabled && WiFi.scanComplete() >= 0) WiFi.scanDelete();
+	if (!ap_trial) return;
+	const uint32_t elapsed = now - ap_trial_started;
+	if (ap_ip_ready()) {
+		if (elapsed < 300000) return;
+		ap_trial_error = "setup_timeout";
+		WiFi.disconnect(false, false);
+		ap_trial = false;
+		return;
+	}
+	const auto status = WiFi.status();
+#if defined(ESP32)
+	const bool linked = WiFi.STA.connected();
+#else
+	const bool linked = status == WL_CONNECTED;
+#endif
+	if (elapsed >= 10000 && !linked) {
+		if (status == WL_NO_SSID_AVAIL) ap_trial_error = "network_not_found";
+#if defined(ESP8266)
+		else if (status == WL_WRONG_PASSWORD) ap_trial_error = "wrong_password";
+#endif
+		else if (status == WL_CONNECT_FAILED) ap_trial_error = "connection_failed";
+	}
+	if (!*ap_trial_error && elapsed >= 30000) ap_trial_error = linked ? "no_address" : "connection_timeout";
+	if (*ap_trial_error) {
+		WiFi.disconnect(false, false);
+		ap_trial = false;
+	}
+}
 
 void on_ap_home(OTF_PARAMS_DEF) {
 	if(os.get_wifi_mode()!=OS_WIFI_MODE_AP) return;
@@ -176,8 +253,22 @@ void on_ap_home(OTF_PARAMS_DEF) {
 void on_ap_scan(OTF_PARAMS_DEF) {
 	if(os.get_wifi_mode()!=OS_WIFI_MODE_AP) return;
 	if (ownership::pending() || req.isCloudRequest()) handle_return(HTML_NOT_PERMITTED);
-	print_header(OTF_PARAMS, CT_JSON, scanned_ssids.length());
-	res.writeBodyChunk((char *)"%s",scanned_ssids.c_str());
+	if (req.getQueryParameter("refresh")) {
+		if (!req.getBodyLength() || !ownership::ap_authorized(req.getQueryParameter("code"))) handle_return(HTML_UNAUTHORIZED);
+		if (ap_trial || ap_scan_disabled) handle_return(HTML_NOT_PERMITTED);
+		if (!ap_scanning) begin_ap_scan();
+	}
+	String suffix = F(",\"protected\":");
+	suffix += ownership::ap_code()[0] ? "1" : "0";
+	suffix += F(",\"scanning\":");
+	suffix += ap_scanning ? "1" : "0";
+	suffix += F(",\"scan_failed\":");
+	suffix += ap_scan_failed ? "1}" : "0}";
+	const char *list = scanned_ssids.endsWith("}") ? scanned_ssids.c_str() : "{\"ssids\":[],\"scanned\":[]}";
+	const size_t length = strlen(list) - 1;
+	print_header(OTF_PARAMS, CT_JSON, length + suffix.length());
+	res.writeBodyData(list, length);
+	res.writeBodyData(suffix.c_str(), suffix.length());
 }
 
 void on_ap_change_config(OTF_PARAMS_DEF) {
@@ -185,38 +276,39 @@ void on_ap_change_config(OTF_PARAMS_DEF) {
 	if (ownership::pending() || req.isCloudRequest()) handle_return(HTML_NOT_PERMITTED);
 	if (!ownership::ap_authorized(req.getBodyLength() ? req.getQueryParameter("code") : nullptr))
 		handle_return(HTML_UNAUTHORIZED);
+	if (ap_scanning || (ap_trial && !ap_ip_ready())) handle_return(HTML_NOT_PERMITTED);
 	char *ssid = req.getQueryParameter("ssid");
 	if(ssid!=NULL&&strlen(ssid)!=0) {
-		bool storage_ok = true;
-		os.wifi_ssid = ssid;
-		os.wifi_pass = req.getQueryParameter("pass");
+		const char *pass = req.getQueryParameter("pass");
+		if (strlen(ssid) > 32 || (pass && strlen(pass) > 64)) handle_return(HTML_DATA_OUTOFBOUND);
 		char *extra = req.getQueryParameter("extra");
 		if(extra!=NULL) { // bssid and channel are in the format of xx:xx:xx:xx:xx:xx@ch
 			char *mac = strchr(extra, '@'); // search for symbol @
-			if(mac==NULL || !isValidMAC(extra)) { // if not found or if MAC is invalid
+			if(!mac || mac-extra!=17 || !isValidMAC(extra)) { // if not found or if MAC is invalid
 				otf_send_result(OTF_PARAMS, HTML_DATA_FORMATERROR, "bssid");
 				return;
 			}
-			int chl = atoi(mac+1); // convert ch to integer
-			if(!(chl>=0 && chl<=255)) { // chl must be less than 255
+			char *end;
+			long chl = strtol(mac+1, &end, 10);
+			if(end==mac+1 || *end || chl<0 || chl>255) {
 				otf_send_result(OTF_PARAMS, HTML_DATA_OUTOFBOUND, "channel");
 				return;
 			}
-			if (!os.sopt_save(SOPT_STA_BSSID_CHL, extra)) storage_ok = false;
 			char bssid[18];
 			memcpy(bssid, extra, 17);
 			bssid[17] = 0;
 			str2mac(bssid, os.wifi_bssid); // don't mutate the shared parameter buffer
 			os.wifi_channel = chl;
 		} else {
-			if (!os.sopt_save(SOPT_STA_BSSID_CHL, DEFAULT_EMPTY_STRING)) storage_ok = false;
+			os.wifi_channel = 255;
 		}
-		if (!os.sopt_save(SOPT_STA_SSID, os.wifi_ssid.c_str())) storage_ok = false;
-		if (!os.sopt_save(SOPT_STA_PASS, os.wifi_pass.c_str())) storage_ok = false;
-		if (!storage_ok) {
-			otf_send_result(OTF_PARAMS, HTML_INTERNAL_ERROR, "storage");
-			return;
-		}
+		ap_trial_extra = extra ? extra : "";
+		WiFi.disconnect(false, false);
+		os.wifi_ssid = ssid;
+		os.wifi_pass = pass ? pass : "";
+		ap_trial_error = "";
+		ap_trial_started = millis();
+		ap_trial = true;
 		otf_send_result(OTF_PARAMS, HTML_SUCCESS, nullptr);
 		os.state = OS_STATE_TRY_CONNECT;
 		os.lcd.setCursor(0, 2);
@@ -235,13 +327,29 @@ void on_ap_try_connect(OTF_PARAMS_DEF) {
 		handle_return(HTML_UNAUTHORIZED);
 	String json = "{";
 	json += F("\"ip\":");
-	json += (WiFi.status() == WL_CONNECTED) ? (uint32_t)WiFi.localIP() : 0;
+	const bool ready = ap_trial && ap_ip_ready();
+	json += ready ? (uint32_t)WiFi.localIP() : 0;
+	json += F(",\"error\":\"");
+	json += ap_trial_error;
+	json += '"';
+	const bool finish = ready && !req.getQueryParameter("poll");
+	if (finish) {
+		if (!os.sopt_save(SOPT_STA_SSID, os.wifi_ssid.c_str()) ||
+			!os.sopt_save(SOPT_STA_PASS, os.wifi_pass.c_str()) ||
+			!os.sopt_save(SOPT_STA_BSSID_CHL, ap_trial_extra.c_str())) {
+			otf_send_result(OTF_PARAMS, HTML_INTERNAL_ERROR, "storage");
+			return;
+		}
+		os.iopts[IOPT_WIFI_MODE] = OS_WIFI_MODE_STA;
+		if (!os.iopts_save()) {
+			os.iopts[IOPT_WIFI_MODE] = OS_WIFI_MODE_AP;
+			handle_return(HTML_INTERNAL_ERROR);
+		}
+	}
 	json += F("}");
 	print_header(OTF_PARAMS, CT_JSON, json.length());
 	res.writeBodyChunk((char *)"%s",json.c_str());
-	if(WiFi.status() == WL_CONNECTED && WiFi.localIP()) {
-		os.iopts[IOPT_WIFI_MODE] = OS_WIFI_MODE_STA;
-		os.iopts_save();
+	if(finish) {
 		DEBUG_PRINTLN(F("IP received by client, restart."));
 		reboot_in(1000);
 	}
@@ -3417,7 +3525,6 @@ void start_server_client() {
 bool start_server_ap() {
 	if(!otf) return false;
 
-	scanned_ssids = scan_network();
 	String ap_ssid = get_ap_ssid();
 	bool protected_ap = ownership::pending();
 #ifdef OS_FIRST_USE_PASSWORD
@@ -3425,10 +3532,7 @@ bool start_server_ap() {
 #endif
 	if (protected_ap && !ownership::begin_ap_session()) return false;
 	if (!start_network_ap(ap_ssid.c_str(), protected_ap ? ownership::ap_code() : nullptr)) return false;
-	if (protected_ap && scanned_ssids.endsWith("}")) {
-		scanned_ssids.remove(scanned_ssids.length()-1);
-		scanned_ssids += F(",\"protected\":1}");
-	}
+	begin_ap_scan();
 	delay(500);
 	otf->on("/", on_ap_home);
 	otf->on("/jsap", on_ap_scan);

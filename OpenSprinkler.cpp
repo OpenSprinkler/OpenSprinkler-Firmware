@@ -3568,6 +3568,7 @@ void OpenSprinkler::config_ip() {
 
 void OpenSprinkler::save_network_ip() {
 	if (!iopts[IOPT_USE_DHCP]) return;
+	if (!useEth && get_wifi_mode() == OS_WIFI_MODE_AP) return; // Do not persist a setup trial's lease.
 #ifdef OS_WIFI_RECOVERY
 	if (!useEth && station_recovery_status().state() != wifi_recovery::Recovery::State::Stopped && !network_connected()) return;
 #endif

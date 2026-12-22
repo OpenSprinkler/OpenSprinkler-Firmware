@@ -62,6 +62,13 @@ test-updater-page:
 .PHONY: test-ap-selection-page
 test-ap-selection-page:
 	node tests/ap_selection_page_test.cjs
+	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \
+		$(CXX) -std=c++14 -Wall -Wextra -Werror -I. tests/wifi_setup_json_test.cpp -o "$$output"; \
+		"$$output"
+
+.PHONY: test-wifi-setup
+test-wifi-setup: test-ap-selection-page
+	python3 tests/test_wifi_setup.py
 
 .PHONY: test-api test-loop-stats test-client-id
 test-client-id:

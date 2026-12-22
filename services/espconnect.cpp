@@ -21,6 +21,7 @@
 
 #include "espconnect.h"
 #include "platform/hostname.h"
+#include "services/wifi_setup_json.h"
 #ifdef OS_WIFI_RECOVERY
 #include "OpenSprinkler.h"
 #ifdef OS_WIFI_AP_SELECTION
@@ -28,32 +29,41 @@
 #endif
 #endif
 
-String scan_network() {
-	WiFi.mode(WIFI_STA);
-	hostname_apply_wifi();
-	WiFi.disconnect();
-	unsigned char n = WiFi.scanNetworks();
+String scan_network_results(int n) {
 	String json;
+	if (n<0) n = 0;
 	if (n>40) n = 40; // limit to 40 ssids max
+	// Both legacy arrays contain each name. Bound the escaped cache on v3.
+	size_t capacity = 32;
+	for (int i = 0; i < n; ++i) {
+		const size_t entry = 2 * wifi_json_string_size(WiFi.SSID(i).c_str()) + 48;
+		if (capacity + entry > 6000) { n = i; break; }
+		capacity += entry;
+	}
+	if (!json.reserve(capacity)) {
+		WiFi.scanDelete();
+		return "{\"ssids\":[],\"scanned\":[]}";
+	}
 	// maintain old format of wireless network JSON for mobile app compat
 	json = "{\"ssids\":[";
 	for(int i=0;i<n;i++) {
-		json += "\"";
-		json += WiFi.SSID(i);
-		json += "\"";
+		append_wifi_json_string(json, WiFi.SSID(i).c_str());
 		if(i<n-1) json += ",";
 	}
 	json += "],";
 	// scanned contains complete wireless info including bssid and channel
 	json += "\"scanned\":[";
 	for(int i=0;i<n;i++) {
-		json += "[\"" + WiFi.SSID(i) + "\",";
+		json += '[';
+		append_wifi_json_string(json, WiFi.SSID(i).c_str());
+		json += ',';
 		json += "\"" + WiFi.BSSIDstr(i) + "\",";
 		json += String(WiFi.RSSI(i))+",",
 		json += String(WiFi.channel(i))+"]";
 		if(i<n-1) json += ",";
 	}
 	json += "]}";
+	WiFi.scanDelete();
 	return json;
 }
 
@@ -76,8 +86,8 @@ void start_network_sta_with_ap(const char *ssid, const char *pass, int32_t chann
 	hostname_apply_wifi();
 	#if defined(ESP32)
 	WiFi.setSleep(false);
-	WiFi.setAutoReconnect(true);
 	#endif
+	WiFi.setAutoReconnect(false);
 	WiFi.begin(ssid, pass, channel, bssid);
 }
 

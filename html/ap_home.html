@@ -153,9 +153,10 @@
             </table>
         </div>
     </div>
+    <button type="button" id="scanAgain" onclick="loadSSIDs(true)">Scan again</button>
 
     <div id='div_input'>
-        <div class="form-group" id="setupCodeGroup" hidden>
+        <div class="form-group" id="setupCodeGroup">
             <label for="setupCode">Setup code</label>
             <input type="text" id="setupCode" maxlength="8" autocapitalize="characters">
         </div>
@@ -187,22 +188,47 @@ function setConfigDisabled(disabled) {
   var controls=document.querySelectorAll('#div_input input,#div_input button');
   for(var i=0;i<controls.length;i++) controls[i].disabled=disabled;
 }
-var tci, ssids, protectedAP=false;
-function tryConnect() {
+var tci, ssids, protectedAP=false, pollBusy=false, trialDeadline=0, scanTimer;
+try {
+  var carriedCode=sessionStorage.getItem('os-setup-code');
+  sessionStorage.removeItem('os-setup-code');
+  if(carriedCode) id('setupCode').value=carriedCode;
+} catch(e) {}
+function retryConfig(message) {
+  clearInterval(tci);pollBusy=false;
+  id('msg').textContent=message;
+  id('butt').textContent='Submit';id('butt').onclick=sf;id('butt').disabled=false;
+  id('scanAgain').disabled=false;setConfigDisabled(false);
+}
+function tryConnect(finish) {
+  if(pollBusy) return;
+  if(!finish && Date.now()>trialDeadline){retryConfig('Connection attempt timed out. Try again.');return;}
+  pollBusy=true;
   var xhr=new XMLHttpRequest();
   xhr.onreadystatechange=function() {
-    if(xhr.readyState==4 && xhr.status==200) {
-    var jd=JSON.parse(xhr.responseText);
-    if(!jd.ip) return;
-    var ip=''+(jd.ip%256)+'.'+((jd.ip/256>>0)%256)+'.'+(((jd.ip/256>>0)/256>>0)%256)+'.'+(((jd.ip/256>>0)/256>>0)/256>>0);
-    id('msg').innerHTML='<b><font color=green>Connected! Device IP: '+ip+'</font></b><br>Device is rebooting. Switch back to<br>the above WiFi network, and then<br>click the button below to redirect.'
-    id('butt').innerHTML='Go to '+ip;id('butt').disabled=false;
-    id('butt').onclick=function rd(){window.open('http://'+ip);}
-    clearInterval(tci);
+    if(xhr.readyState!=4) return;
+    pollBusy=false;
+    if(xhr.status!=200) {if(finish) retryConfig('Connection interrupted. Check whether the controller restarted.');return;}
+    var jd;try{jd=JSON.parse(xhr.responseText);}catch(e){if(finish) retryConfig('Unable to confirm setup.');return;}
+    if(jd.result){retryConfig(jd.result===2?'Incorrect setup code.':'Unable to complete setup. Try again.');return;}
+    if(jd.error){
+      var errors={network_not_found:'Network not found. Check the SSID.',wrong_password:'Incorrect WiFi password.',connection_failed:'WiFi authentication or connection failed. Check the password.',no_address:'Connected to WiFi but no usable IP address was assigned.',connection_timeout:'Connection timed out.',setup_timeout:'Setup timed out. Connect again.'};
+      retryConfig(errors[jd.error]||'Connection failed. Try again.');return;
+    }
+    if(!jd.ip) {if(finish) retryConfig('WiFi connection lost. Connect again.');return;}
+    var ip=[jd.ip&255,(jd.ip>>>8)&255,(jd.ip>>>16)&255,jd.ip>>>24].join('.');
+    clearInterval(tci);id('butt').disabled=false;
+    if(!finish){
+      id('msg').textContent='Connected! Device IP: '+ip+'. Select Finish to save and restart.';
+      id('butt').textContent='Finish';id('butt').onclick=function(){id('butt').disabled=true;tryConnect(true);};
+    }else{
+      id('msg').textContent='Device is rebooting. Switch back to your WiFi network, then open '+ip+'.';
+      id('butt').textContent='Go to '+ip;id('butt').onclick=function(){location.href='http://'+ip;};
     }
   }
-  if(protectedAP){xhr.open('POST','jtap',true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');xhr.send('code='+encodeURIComponent(id('setupCode').value.toUpperCase()));}
-  else {xhr.open('GET', 'jtap', true); xhr.send();}
+  var params=finish?'':'poll=1';
+  if(protectedAP||id('setupCode').value){xhr.open('POST','jtap',true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');xhr.timeout=8000;xhr.send((params?params+'&':'')+'code='+encodeURIComponent(id('setupCode').value.toUpperCase()));}
+  else {xhr.open('GET', 'jtap'+(params?'?'+params:''), true);xhr.timeout=8000;xhr.send();}
 }
 function sf() {
   id('msg').innerHTML='';
@@ -210,30 +236,37 @@ function sf() {
   var xhr=new XMLHttpRequest();
   xhr.onreadystatechange=function() {
     if(xhr.readyState==4 && xhr.status==200) {
-      var jd=JSON.parse(xhr.responseText);
+      var jd;try{jd=JSON.parse(xhr.responseText);}catch(e){retryConfig('Invalid controller response. Try again.');return;}
       if(jd.result==1) { id('butt').innerHTML='Connecting...';
       id('msg').innerHTML='<font color=gray>Connecting, please wait...</font>';
-      tci=setInterval(tryConnect, 1000); return; }
-      id('msg').innerHTML='<b><font color=red>Error code: '+jd.result+', item: '+jd.item+'</font></b>';
-      id('butt').innerHTML='Submit';
-      setConfigDisabled(false);
-      id('butt').disabled=false;
-    }
+      trialDeadline=Date.now()+45000;tci=setInterval(tryConnect, 1000); return; }
+      if(jd.result===2){protectedAP=true;id('setupCodeGroup').hidden=false;}
+      retryConfig(jd.result===2?'Incorrect or missing setup code.':jd.result===48?'Scan or connection attempt still in progress. Try again.':'Unable to start connection (error '+jd.result+').');
+    }else if(xhr.readyState==4) retryConfig('Connection interrupted. Try again.');
   };
   var comm='ssid='+encodeURIComponent(id('ssid').value)+'&pass='+encodeURIComponent(id('pass').value);
-  if(protectedAP){if(id('setupCode').value.length!==8){alert('Enter the setup code.');return;}comm+='&code='+encodeURIComponent(id('setupCode').value.toUpperCase());}
-  xhr.open('POST', 'ccap', true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');xhr.send(comm);
+  if(protectedAP||id('setupCode').value){if(id('setupCode').value.length!==8){alert('Enter the setup code.');return;}comm+='&code='+encodeURIComponent(id('setupCode').value.toUpperCase());}
+  xhr.open('POST', 'ccap', true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');xhr.timeout=10000;xhr.send(comm);
   setConfigDisabled(true);
+  id('scanAgain').disabled=true;
   id('butt').disabled=true;
 }
 function truncateStr(s,n) {if(s.length<=n) return s; else return s.slice(0,n)+'...';}
-function loadSSIDs() {
+function loadSSIDs(refresh) {
+  clearTimeout(scanTimer);
+  if(refresh && protectedAP && id('setupCode').value.length!==8){alert('Enter the setup code.');return;}
+  id('scanAgain').disabled=true;
   var xhr=new XMLHttpRequest();
   xhr.onreadystatechange=function() {
     if(xhr.readyState==4 && xhr.status==200) {
-      var jd=JSON.parse(xhr.responseText), i;
-      if(!Array.isArray(jd.scanned)) return;
+      var jd, i;
+      try {jd=JSON.parse(xhr.responseText);} catch(e) {scanUnavailable();return;}
+      if(jd.protected===1){protectedAP=true;id('setupCodeGroup').hidden=false;}
+      if(!Array.isArray(jd.scanned)) {scanUnavailable();return;}
       protectedAP=jd.protected===1;id('setupCodeGroup').hidden=!protectedAP;
+      if(jd.scanning===1){document.querySelector('#rd tbody').innerHTML='<tr><td colspan="2">Scanning...</td></tr>';scanTimer=setTimeout(loadSSIDs,1000);return;}
+      id('scanAgain').disabled=false;
+      if(jd.scan_failed===1){scanUnavailable();return;}
       ssids = uniqueNetworks(jd.scanned);
       var tableBody = document.querySelector("#rd tbody");
       tableBody.innerHTML = ''; // Clear the '(Scanning...)' message
@@ -253,9 +286,16 @@ function loadSSIDs() {
         label.append(radio,document.createTextNode(truncateStr(ssids[i][0],15)));cell1.append(label);
         cell2.textContent = ssids[i][2] + " dBm (" + strength + ")";
       }
-    };
+    } else if(xhr.readyState==4) scanUnavailable();
   }
-  xhr.open('GET','jsap',true); xhr.send();
+  if(refresh){xhr.open('POST','jsap',true);xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');}
+  else xhr.open('GET','jsap',true);
+  xhr.timeout=10000;xhr.ontimeout=xhr.onerror=scanUnavailable;
+  xhr.send(refresh?'refresh=1'+(id('setupCode').value?'&code='+encodeURIComponent(id('setupCode').value.toUpperCase()):''):null);
+}
+function scanUnavailable() {
+  id('scanAgain').disabled=false;
+  document.querySelector('#rd tbody').innerHTML='<tr><td colspan="2">Network list unavailable. Enter the SSID manually.</td></tr>';
 }
 setTimeout(loadSSIDs, 1000);
 </script>

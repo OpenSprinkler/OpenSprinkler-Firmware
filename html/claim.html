@@ -37,7 +37,10 @@ form.addEventListener('submit',async e=>{
   try{
     const response=await fetch('/claim',{method:'POST',body:data});
     const result=await response.json();
-    if(result.result===1){form.reset();location.replace('/');return;}
+    if(result.result===1){
+      if(result.ap===1) try{sessionStorage.setItem('os-setup-code',data.get('code'));}catch(e){}
+      form.reset();location.replace('/');return;
+    }
     message.textContent=result.result===2?'Setup code incorrect or retry too soon.':result.result===17?'Password does not meet the requirements.':result.result===3?'Passwords do not match.':'Unable to save password. Try again.';
   }catch(error){message.textContent='Connection interrupted. Reload the page to check whether setup completed.';}
   button.disabled=false;
