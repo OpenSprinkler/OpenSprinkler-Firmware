@@ -37,6 +37,7 @@
 	#include <time.h>
 	#include <stdio.h>
 	#include <mosquitto.h>
+	#include "platform/client_id.h"
 
 	struct mosquitto *mqtt_client = NULL;
 #endif
@@ -135,6 +136,9 @@ void OSMqtt::init(void) {
 	os.load_hardware_mac(mac, useEth);
 	#else
 	os.load_hardware_mac(mac, true);
+	// load_hardware_mac() only checks eth0/eth1/wlan0/wlan1 and otherwise returns a
+	// software MAC shared by every unit. Look at all interfaces, then machine-id.
+	if (client_id_is_software_mac(mac)) client_id_discover(mac);
 	#endif
 	snprintf(_id, MQTT_MAX_ID_LEN, "OS-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 	_id[MQTT_MAX_ID_LEN] = 0;
@@ -442,7 +446,7 @@ int OSMqtt::_init(void) {
 
 	if (mqtt_client) { mosquitto_destroy(mqtt_client); mqtt_client = NULL; };
 
-	mqtt_client = mosquitto_new("OS", true, NULL);
+	mqtt_client = mosquitto_new(_id, true, NULL);
 	if (mqtt_client == NULL) {
 		DEBUG_PRINTF("MQTT Init: Failed to initialise client\r\n");
 		return MQTT_ERROR;
